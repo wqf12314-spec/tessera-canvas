@@ -1,0 +1,18 @@
+# Tessera 无限画布编辑器
+
+个人项目（2026-11 起）。Vue 3 + TypeScript。
+Tessera = 马赛克里的一块小砖：每个图元是一块砖，拼成整张画布。
+
+## 运行
+需要 Node 22.6 以上（测试直接用 Node 自带的测试器跑 TypeScript）。
+
+```bash
+npm install
+npm test        # 单元测试
+npm run dev     # 开发页面（模块 2 之后才有画面）
+```
+
+## 进度
+- [x] 模块 1 数据模型和场景树：`src/core/types.ts`、`src/core/scene.ts`
+
+设计笔记：`E:\Claude存\画布项目笔记\`
