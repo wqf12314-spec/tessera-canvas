@@ -37,3 +37,15 @@ export interface Point {
   x: number
   y: number
 }
+
+/**
+ * 视口：屏幕这扇"窗户"看着画布的哪一块、放大了多少。
+ * x、y 是画布原点 (0, 0) 落在屏幕上的位置；zoom 是放大倍数。
+ * 屏幕 = 画布 × zoom + (x, y)；画布 = (屏幕 − (x, y)) ÷ zoom
+ * 视口不属于作品：不存档、不进撤销（别人打开你的作品，不该跟着你的缩放）。
+ */
+export interface Viewport {
+  x: number
+  y: number
+  zoom: number
+}
