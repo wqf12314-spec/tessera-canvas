@@ -16,5 +16,6 @@ npm run dev     # 开发页面（模块 2 之后才有画面）
 - [x] 模块 1 数据模型和场景树：`src/core/types.ts`、`src/core/scene.ts`
 - [x] 模块 2 分层和渲染适配器：`src/render/RenderAdapter.ts`、`paintList.ts`、`DomRenderer.ts`
 - [x] 模块 3 视口平移缩放：`src/core/viewport.ts`（滚轮围绕鼠标缩放、拖动平移）
+- [x] 模块 4 选中和拖拽：`src/core/hitTest.ts`、`src/interaction/drag.ts`（点中最上层、基于起点算位移、pointer capture）
 
 设计笔记：`E:\Claude存\画布项目笔记\`

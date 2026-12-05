@@ -1,4 +1,4 @@
-import type { SceneDocument, Viewport } from '../core/types.ts'
+import type { NodeId, SceneDocument, Viewport } from '../core/types.ts'
 
 /**
  * 渲染层对上面各层只露出这三个方法。
@@ -8,8 +8,8 @@ import type { SceneDocument, Viewport } from '../core/types.ts'
 export interface RenderAdapter {
   /** 挂到页面上的某个容器里，只调一次 */
   mount(container: HTMLElement): void
-  /** 按作品数据和当前视口画一遍；数据或视口变了就再调一次 */
-  render(doc: SceneDocument, viewport: Viewport): void
+  /** 按作品数据、当前视口和选中的元素画一遍；任何一个变了就再调一次 */
+  render(doc: SceneDocument, viewport: Viewport, selection: ReadonlySet<NodeId>): void
   /** 拆掉自己创建的所有东西 */
   destroy(): void
 }

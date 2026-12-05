@@ -30,7 +30,7 @@ export class DomRenderer implements RenderAdapter {
     this.world = world;
   }
 
-  render(doc: SceneDocument, viewport: Viewport): void {
+  render(doc: SceneDocument, viewport: Viewport, selection: ReadonlySet<NodeId>): void {
     const world = this.world;
     if (!world) throw new Error("先 mount 再 render");
 
@@ -53,6 +53,8 @@ export class DomRenderer implements RenderAdapter {
       el.style.height = `${item.height}px`;
       el.style.background = item.fill ?? "transparent";
       el.style.border = item.kind === "group" ? "1px dashed #888" : "none";
+      // 选中的元素画一圈蓝色外框（outline 不占位置，不会把元素撑大）
+      el.style.outline = selection.has(item.id) ? "2px solid #1e90ff" : "none";
       // appendChild 对已在页面上的元素是"挪到最后"，
       // 所以按清单顺序 append 一遍，DOM 顺序 = 叠放顺序，后面的盖住前面的
       world.appendChild(el);
