@@ -2,6 +2,8 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { addNode, bringToFront, createDocument } from "./core/scene.ts";
 import { createViewport, panBy, screenToWorld, zoomAt } from "./core/viewport.ts";
+import { rectFromPoints, type Rect } from "./core/geometry.ts";
+import { boxSelect, toggleSelected } from "./interaction/selection.ts";
 import { hitTest } from "./core/hitTest.ts";
 import type { NodeId, Point } from "./core/types.ts";
 import { beginDrag, dragTo, type DragState } from "./interaction/drag.ts";
@@ -47,31 +49,53 @@ function onWheel(e: WheelEvent) {
   draw();
 }
 
-// 按下时决定这一次是"拖元素"还是"拖画布"，松开前不变
-let drag: DragState | null = null; // 拖元素：记的是画布坐标的起点
+// 按下时决定这一次是"拖元素"、"拉框选"还是"拖画布"，松开前不变
+let drags: DragState[] = []; // 拖元素：选中的每个元素各记一份起点
 let panLast: Point | null = null; // 拖画布：记的是上一次的屏幕坐标
+const box = ref<{ start: Point; now: Point } | null>(null); // 框选：屏幕坐标的起点和当前点
+let spaceDown = false;
+
+window.addEventListener("keydown", (e) => { if (e.code === "Space") spaceDown = true; });
+window.addEventListener("keyup", (e) => { if (e.code === "Space") spaceDown = false; });
 
 function onPointerDown(e: PointerEvent) {
   const screen = screenPointOf(e);
   const world = screenToWorld(viewport.value, screen);
+  // 鼠标抓住，拖出窗口也能收到 move / up
+  stage.value!.setPointerCapture(e.pointerId);
+
+  // 中键，或按住空格拖：平移画布
+  if (e.button === 1 || spaceDown) {
+    panLast = screen;
+    return;
+  }
+
   const hit = hitTest(doc, world);
   if (hit) {
-    selection.value = new Set([hit]);
-    drag = beginDrag(doc, hit, world);
+    if (e.shiftKey) {
+      // Shift + 点：加选 / 取消，不拖
+      selection.value = toggleSelected(selection.value, hit);
+    } else {
+      // 点了没选中的：只选它；点了已选中的：保持多选，一起拖
+      if (!selection.value.has(hit)) selection.value = new Set([hit]);
+      drags = [...selection.value].map((id) => beginDrag(doc, id, world));
+    }
   } else {
-    selection.value = new Set();
-    panLast = screen;
+    // 空白处：开始拉框；不按 Shift 就先清空
+    if (!e.shiftKey) selection.value = new Set();
+    box.value = { start: screen, now: screen };
   }
-  // 鼠标拖出窗口也继续收到 move / up，不会"松了手元素还粘在鼠标上"
-  stage.value!.setPointerCapture(e.pointerId);
   draw();
 }
 
 function onPointerMove(e: PointerEvent) {
   const screen = screenPointOf(e);
-  if (drag) {
-    dragTo(doc, drag, screenToWorld(viewport.value, screen));
+  if (drags.length > 0) {
+    const world = screenToWorld(viewport.value, screen);
+    for (const d of drags) dragTo(doc, d, world);
     draw();
+  } else if (box.value) {
+    box.value = { start: box.value.start, now: screen };
   } else if (panLast) {
     viewport.value = panBy(viewport.value, screen.x - panLast.x, screen.y - panLast.y);
     panLast = screen;
@@ -79,9 +103,27 @@ function onPointerMove(e: PointerEvent) {
   }
 }
 
-function onPointerUp() {
-  drag = null;
+function onPointerUp(e: PointerEvent) {
+  if (box.value) {
+    // 屏幕上的框 → 画布上的框，再去比元素
+    const a = screenToWorld(viewport.value, box.value.start);
+    const b = screenToWorld(viewport.value, box.value.now);
+    // 从左往右拖 = 整个框住才选；从右往左拖 = 碰到就选
+    const mode = box.value.now.x >= box.value.start.x ? "contain" : "intersect";
+    const picked = boxSelect(doc, rectFromPoints(a, b), mode);
+    selection.value = e.shiftKey ? new Set([...selection.value, ...picked]) : picked;
+    box.value = null;
+    draw();
+  }
+  drags = [];
   panLast = null;
+}
+
+/** 框选时页面上显示的虚线框（屏幕坐标，界面层自己画） */
+function boxStyle(): Record<string, string> {
+  const r: Rect = rectFromPoints(box.value!.start, box.value!.now);
+  const dashed = box.value!.now.x >= box.value!.start.x ? "solid" : "dashed";
+  return { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px`, borderStyle: dashed };
 }
 
 onMounted(() => {
@@ -97,6 +139,7 @@ onBeforeUnmount(() => renderer.destroy());
     <button @click="raiseA">A 置顶</button>
     <span>缩放 {{ Math.round(viewport.zoom * 100) }}%</span>
     <span>选中 {{ [...selection].join(", ") || "无" }}</span>
+    <span class="tip">Shift 加选 · 空白处拖框（左→右整个框住，右→左碰到就算）· 空格或中键拖画布</span>
   </div>
   <div
     ref="stage"
@@ -106,11 +149,15 @@ onBeforeUnmount(() => renderer.destroy());
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
     @pointercancel="onPointerUp"
-  ></div>
+  >
+    <div v-if="box" class="box" :style="boxStyle()"></div>
+  </div>
 </template>
 
 <style>
 body { margin: 0; font-family: sans-serif; }
 .toolbar { padding: 8px; display: flex; gap: 12px; align-items: center; border-bottom: 1px solid #ddd; }
-.stage { height: calc(100vh - 50px); background: #fafafa; touch-action: none; user-select: none; }
+.stage { position: relative; height: calc(100vh - 50px); background: #fafafa; touch-action: none; user-select: none; }
+.tip { color: #888; font-size: 12px; }
+.box { position: absolute; border: 1px solid #1e90ff; background: rgba(30, 144, 255, 0.08); pointer-events: none; z-index: 1; }
 </style>
