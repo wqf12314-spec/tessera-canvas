@@ -8,6 +8,7 @@ import { hitTest } from "./core/hitTest.ts";
 import type { NodeId, Point } from "./core/types.ts";
 import { beginDrag, dragTo, type DragState } from "./interaction/drag.ts";
 import { DomRenderer } from "./render/DomRenderer.ts";
+import { History } from "./core/history.ts";
 
 // ⑥ 界面层：只负责按钮和放画布的容器；画法全交给渲染层
 const stage = ref<HTMLDivElement | null>(null);
@@ -16,6 +17,9 @@ const renderer = new DomRenderer();
 // 视口、选中都是交互状态，不放进 doc（不存档、不进撤销）
 const viewport = ref(createViewport());
 const selection = ref(new Set<NodeId>());
+const history = new History();
+const undoCount = ref(0);
+const redoCount = ref(0);
 
 addNode(doc, { id: "A", parentId: null, x: 40, y: 40, width: 120, height: 80, rotation: 0, type: "rect", fill: "#e06c75" });
 addNode(doc, { id: "G", parentId: null, x: 120, y: 80, width: 200, height: 140, rotation: 0, type: "group", children: [] });
@@ -24,14 +28,35 @@ addNode(doc, { id: "B", parentId: null, x: 90, y: 60, width: 100, height: 100, r
 
 function draw() {
   renderer.render(doc, viewport.value, selection.value);
+  // History 是普通对象，Vue 看不见它的变化，所以每次画完把数字同步出来给按钮用
+  undoCount.value = history.undoCount;
+  redoCount.value = history.redoCount;
 }
 
+function undo() {
+  if (history.undo(doc)) draw();
+}
+function redo() {
+  if (history.redo(doc)) draw();
+}
+// Ctrl+Z 撤销；Ctrl+Shift+Z 或 Ctrl+Y 重做
+window.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  const key = e.key.toLowerCase();
+  if (key === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+  else if ((key === "z" && e.shiftKey) || key === "y") { e.preventDefault(); redo(); }
+});
+
 function moveGroup() {
+  history.begin(doc, ["G"]);
   doc.nodes.G!.x += 20; // 只改组一个数，R 跟着走
+  history.commit(doc);
   draw();
 }
 function raiseA() {
+  history.begin(doc, ["A"]);
   bringToFront(doc, "A");
+  history.commit(doc);
   draw();
 }
 
@@ -79,6 +104,8 @@ function onPointerDown(e: PointerEvent) {
       // 点了没选中的：只选它；点了已选中的：保持多选，一起拖
       if (!selection.value.has(hit)) selection.value = new Set([hit]);
       drags = [...selection.value].map((id) => beginDrag(doc, id, world));
+      // 拖拽开始：拍下这几个元素"拖之前"的样子；中间 move 多少次都不记
+      history.begin(doc, selection.value);
     }
   } else {
     // 空白处：开始拉框；不按 Shift 就先清空
@@ -115,6 +142,11 @@ function onPointerUp(e: PointerEvent) {
     box.value = null;
     draw();
   }
+  if (drags.length > 0) {
+    // 拖拽结束：整次拖动合成一步（只是点了一下没动，就不入栈）
+    history.commit(doc);
+    draw();
+  }
   drags = [];
   panLast = null;
 }
@@ -137,6 +169,8 @@ onBeforeUnmount(() => renderer.destroy());
   <div class="toolbar">
     <button @click="moveGroup">组 G 右移 20</button>
     <button @click="raiseA">A 置顶</button>
+    <button :disabled="undoCount === 0" @click="undo">撤销 ({{ undoCount }})</button>
+    <button :disabled="redoCount === 0" @click="redo">重做 ({{ redoCount }})</button>
     <span>缩放 {{ Math.round(viewport.zoom * 100) }}%</span>
     <span>选中 {{ [...selection].join(", ") || "无" }}</span>
     <span class="tip">Shift 加选 · 空白处拖框（左→右整个框住，右→左碰到就算）· 空格或中键拖画布</span>

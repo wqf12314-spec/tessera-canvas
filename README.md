@@ -18,5 +18,6 @@ npm run dev     # 开发页面（模块 2 之后才有画面）
 - [x] 模块 3 视口平移缩放：`src/core/viewport.ts`（滚轮围绕鼠标缩放、拖动平移）
 - [x] 模块 4 选中和拖拽：`src/core/hitTest.ts`、`src/interaction/drag.ts`（点中最上层、基于起点算位移、pointer capture）
 - [x] 模块 5 多选和框选：`src/core/geometry.ts`、`src/interaction/selection.ts`（Shift 加选、左→右包含 / 右→左相交）
+- [x] 模块 6 撤销 / 重做：`src/core/history.ts`（before/after 补丁、拖动合成一步、没变化不入栈、新编辑清空重做）
 
 设计笔记：`E:\Claude存\画布项目笔记\`
