@@ -33,7 +33,12 @@ test('intersect：碰到的都选', () => {
   assert.deepEqual([...boxSelect(sample(), box, 'intersect')], ['A', 'B'])
 })
 
-test('组里的元素按真实位置框', () => {
+test('没进组时，组整个当一块来框', () => {
   const box = { x: 100, y: 100, width: 20, height: 20 }
-  assert.deepEqual([...boxSelect(sample(), box, 'contain')], ['R'])
+  assert.deepEqual([...boxSelect(sample(), box, 'contain')], ['G'])
+})
+
+test('进入组以后，框的是组里的元素（按真实位置）', () => {
+  const box = { x: 100, y: 100, width: 20, height: 20 }
+  assert.deepEqual([...boxSelect(sample(), box, 'contain', 'G')], ['R'])
 })

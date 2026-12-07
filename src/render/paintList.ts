@@ -1,15 +1,16 @@
-import type { NodeId, SceneDocument } from "../core/types.ts";
-import { getNode, isGroup } from "../core/scene.ts";
+import type { NodeId, SceneDocument } from '../core/types.ts'
+import { getNode, isGroup } from '../core/scene.ts'
 
 /** 一条"要画什么"：坐标已经换成画布上的真实位置。 */
 export interface PaintItem {
-  id: NodeId;
-  kind: "rect" | "group";
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  fill: string | null;
+  id: NodeId
+  parentId: NodeId | null
+  kind: 'rect' | 'group'
+  x: number
+  y: number
+  width: number
+  height: number
+  fill: string | null
 }
 
 /**
@@ -17,27 +18,43 @@ export interface PaintItem {
  * 纯函数、不碰 DOM，所以能在 Node 里测试；DOM 和 Canvas 两种渲染器共用它。
  * 从根往下走，把父亲的真实位置顺手传给孩子，每个节点只算一次，
  * 不用像 worldPositionOf 那样每个节点都沿父链重新爬一遍。
+ *
+ * 组的框不用存：画完孩子以后，用孩子们的框现算一个"刚好包住所有孩子"的框，
+ * 这样拖了组里的元素，组的虚线框也跟着变，不会过期。
  */
 export function paintList(doc: SceneDocument): PaintItem[] {
-  const items: PaintItem[] = [];
+  const items: PaintItem[] = []
 
-  function visit(id: NodeId, parentX: number, parentY: number): void {
-    const node = getNode(doc, id);
-    const x = parentX + node.x;
-    const y = parentY + node.y;
-    items.push({
+  /** 返回这个节点（含所有后代）在画布上占的框，给爸爸算包围盒用。 */
+  function visit(id: NodeId, parentX: number, parentY: number): PaintItem {
+    const node = getNode(doc, id)
+    const x = parentX + node.x
+    const y = parentY + node.y
+    const item: PaintItem = {
       id,
+      parentId: node.parentId,
       kind: node.type,
       x,
       y,
       width: node.width,
       height: node.height,
-      fill: node.type === "rect" ? node.fill : null,
-    });
-    if (isGroup(node))
-      for (const childId of node.children) visit(childId, x, y);
+      fill: node.type === 'rect' ? node.fill : null,
+    }
+    items.push(item)
+    if (isGroup(node) && node.children.length > 0) {
+      const boxes = node.children.map((childId) => visit(childId, x, y))
+      const left = Math.min(...boxes.map((b) => b.x))
+      const top = Math.min(...boxes.map((b) => b.y))
+      const right = Math.max(...boxes.map((b) => b.x + b.width))
+      const bottom = Math.max(...boxes.map((b) => b.y + b.height))
+      item.x = left
+      item.y = top
+      item.width = right - left
+      item.height = bottom - top
+    }
+    return item
   }
 
-  for (const id of doc.rootIds) visit(id, 0, 0);
-  return items;
+  for (const id of doc.rootIds) visit(id, 0, 0)
+  return items
 }

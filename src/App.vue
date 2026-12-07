@@ -10,6 +10,8 @@ import { beginDrag, dragTo, type DragState } from "./interaction/drag.ts";
 import { DomRenderer } from "./render/DomRenderer.ts";
 import { History } from "./core/history.ts";
 import { deserialize, replaceDocument, serialize } from "./core/persist.ts";
+import { groupNodes, selectTarget, ungroupNode } from "./core/grouping.ts";
+import { getNode, isGroup } from "./core/scene.ts";
 
 // ⑥ 界面层：只负责按钮和放画布的容器；画法全交给渲染层
 const stage = ref<HTMLDivElement | null>(null);
@@ -21,6 +23,8 @@ const selection = ref(new Set<NodeId>());
 let history = new History();
 const message = ref("");
 const STORAGE_KEY = "tessera-document";
+// 现在"进入"了哪个组：null = 在最外层。点击选中、框选都只在这一层里挑
+const scope = ref<NodeId | null>(null);
 const undoCount = ref(0);
 const redoCount = ref(0);
 
@@ -36,16 +40,23 @@ function draw() {
   redoCount.value = history.redoCount;
 }
 
+/** 撤销 / 重做可能让选中的组消失（比如撤销成组），把不存在的从选中里去掉 */
+function dropMissing() {
+  selection.value = new Set([...selection.value].filter((id) => doc.nodes[id]));
+  if (scope.value && !doc.nodes[scope.value]) scope.value = null;
+}
 function undo() {
-  if (history.undo(doc)) draw();
+  if (history.undo(doc)) { dropMissing(); draw(); }
 }
 function redo() {
-  if (history.redo(doc)) draw();
+  if (history.redo(doc)) { dropMissing(); draw(); }
 }
 // Ctrl+Z 撤销；Ctrl+Shift+Z 或 Ctrl+Y 重做
 window.addEventListener("keydown", (e) => {
   if (!(e.ctrlKey || e.metaKey)) return;
   const key = e.key.toLowerCase();
+  if (key === "g" && !e.shiftKey) { e.preventDefault(); groupSelected(); return; }
+  if (key === "g" && e.shiftKey) { e.preventDefault(); ungroupSelected(); return; }
   if (key === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
   else if ((key === "z" && e.shiftKey) || key === "y") { e.preventDefault(); redo(); }
 });
@@ -98,7 +109,9 @@ function onPointerDown(e: PointerEvent) {
     return;
   }
 
-  const hit = hitTest(doc, world);
+  const leaf = hitTest(doc, world);
+  // 点中的是最底下的元素，按"当前在哪一层"换成该选的那个（可能是它外面的组）
+  const hit = leaf ? selectTarget(doc, leaf, scope.value) : null;
   if (hit) {
     if (e.shiftKey) {
       // Shift + 点：加选 / 取消，不拖
@@ -111,8 +124,11 @@ function onPointerDown(e: PointerEvent) {
       history.begin(doc, selection.value);
     }
   } else {
-    // 空白处：开始拉框；不按 Shift 就先清空
-    if (!e.shiftKey) selection.value = new Set();
+    // 空白处：开始拉框；不按 Shift 就先清空，并退出组
+    if (!e.shiftKey) {
+      selection.value = new Set();
+      scope.value = null;
+    }
     box.value = { start: screen, now: screen };
   }
   draw();
@@ -140,7 +156,7 @@ function onPointerUp(e: PointerEvent) {
     const b = screenToWorld(viewport.value, box.value.now);
     // 从左往右拖 = 整个框住才选；从右往左拖 = 碰到就选
     const mode = box.value.now.x >= box.value.start.x ? "contain" : "intersect";
-    const picked = boxSelect(doc, rectFromPoints(a, b), mode);
+    const picked = boxSelect(doc, rectFromPoints(a, b), mode, scope.value);
     selection.value = e.shiftKey ? new Set([...selection.value, ...picked]) : picked;
     box.value = null;
     draw();
@@ -159,6 +175,61 @@ function boxStyle(): Record<string, string> {
   const r: Rect = rectFromPoints(box.value!.start, box.value!.now);
   const dashed = box.value!.now.x >= box.value!.start.x ? "solid" : "dashed";
   return { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px`, borderStyle: dashed };
+}
+
+// 成组：选中的几个（必须同一层）打成一个组，整件事算一步撤销
+function groupSelected() {
+  const ids = [...selection.value];
+  if (ids.length < 2) { message.value = "至少选两个才能成组"; return; }
+  let n = 1;
+  while (doc.nodes[`组${n}`]) n++;
+  const groupId = `组${n}`;
+  const parentId = getNode(doc, ids[0]!).parentId;
+  // 会被改到的：成员（换爸爸）、新组（从无到有）、原来的爸爸（名单变了）
+  history.begin(doc, [...ids, groupId, ...(parentId ? [parentId] : [])]);
+  try {
+    groupNodes(doc, ids, groupId);
+  } catch (err) {
+    history.commit(doc); // 什么都没改，不会入栈
+    message.value = (err as Error).message;
+    return;
+  }
+  history.commit(doc);
+  selection.value = new Set([groupId]);
+  message.value = `已成组：${groupId}`;
+  draw();
+}
+
+// 解组：选中的组拆开，孩子们变成选中
+function ungroupSelected() {
+  const groups = [...selection.value].filter((id) => isGroup(getNode(doc, id)));
+  if (groups.length === 0) { message.value = "选中的不是组"; return; }
+  const touched = new Set<NodeId>();
+  for (const id of groups) {
+    const g = getNode(doc, id);
+    touched.add(id);
+    if (g.parentId) touched.add(g.parentId);
+    if (isGroup(g)) g.children.forEach((c) => touched.add(c));
+  }
+  history.begin(doc, touched);
+  const freed = groups.flatMap((id) => ungroupNode(doc, id));
+  history.commit(doc);
+  if (scope.value && !doc.nodes[scope.value]) scope.value = null;
+  selection.value = new Set(freed);
+  draw();
+}
+
+// 双击：进入被点中的那个组，选它里面那一层
+function onDoubleClick(e: MouseEvent) {
+  const world = screenToWorld(viewport.value, screenPointOf(e));
+  const hit = hitTest(doc, world);
+  if (!hit) return;
+  const target = selectTarget(doc, hit, scope.value);
+  if (isGroup(getNode(doc, target))) {
+    scope.value = target;
+    selection.value = new Set([selectTarget(doc, hit, target)]);
+    draw();
+  }
 }
 
 // 保存：只存作品，不存视口、选中、历史
@@ -200,6 +271,9 @@ onBeforeUnmount(() => renderer.destroy());
     <button @click="raiseA">A 置顶</button>
     <button :disabled="undoCount === 0" @click="undo">撤销 ({{ undoCount }})</button>
     <button :disabled="redoCount === 0" @click="redo">重做 ({{ redoCount }})</button>
+    <button @click="groupSelected">成组 (Ctrl+G)</button>
+    <button @click="ungroupSelected">解组 (Ctrl+Shift+G)</button>
+    <span v-if="scope" class="tip">已进入 {{ scope }}（点空白退出）</span>
     <button @click="save">保存</button>
     <button @click="load()">读取</button>
     <span v-if="message" class="tip">{{ message }}</span>
@@ -215,6 +289,7 @@ onBeforeUnmount(() => renderer.destroy());
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
     @pointercancel="onPointerUp"
+    @dblclick="onDoubleClick"
   >
     <div v-if="box" class="box" :style="boxStyle()"></div>
   </div>

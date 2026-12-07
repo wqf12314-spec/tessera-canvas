@@ -19,12 +19,17 @@ export function toggleSelected(selection: ReadonlySet<NodeId>, id: NodeId): Set<
 /**
  * 框选：box 是画布坐标的框。
  * contain = 元素整个在框里才算（从左往右拖）；intersect = 碰到就算（从右往左拖）。
- * 组本身先不参与（模块 8 再定规则），只选普通元素。
+ * 只框当前这一层（scope 的直接孩子，没进组时就是根上的）：组整个当一块来框。
  */
-export function boxSelect(doc: SceneDocument, box: Rect, mode: 'contain' | 'intersect'): Set<NodeId> {
+export function boxSelect(
+  doc: SceneDocument,
+  box: Rect,
+  mode: 'contain' | 'intersect',
+  scope: NodeId | null = null,
+): Set<NodeId> {
   const hit = new Set<NodeId>()
   for (const item of paintList(doc)) {
-    if (item.kind === 'group') continue
+    if (item.parentId !== scope) continue
     const ok = mode === 'contain' ? rectContains(box, item) : rectIntersects(box, item)
     if (ok) hit.add(item.id)
   }
