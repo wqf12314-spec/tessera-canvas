@@ -21,5 +21,6 @@ npm run dev     # 开发页面（模块 2 之后才有画面）
 - [x] 模块 6 撤销 / 重做：`src/core/history.ts`（before/after 补丁、拖动合成一步、没变化不入栈、新编辑清空重做）
 - [x] 模块 7 保存和恢复：`src/core/persist.ts`（只存作品、version + 旧存档迁移、读档逐层校验）
 - [x] 模块 8 组合和嵌套组：`src/core/grouping.ts`（成组 / 解组真实位置不变、组框现算、点子元素先选外层组、双击进组）
+- [x] 模块 9 旋转和缩放：`src/core/transform.ts`、`src/interaction/resize.ts`（绕中心旋转、逆变换命中、逆变换 - 计算 - 正变换缩放，固定对角不动）
 
 设计笔记：`E:\Claude存\画布项目笔记\`

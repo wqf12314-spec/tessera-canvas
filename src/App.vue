@@ -12,6 +12,10 @@ import { History } from "./core/history.ts";
 import { deserialize, replaceDocument, serialize } from "./core/persist.ts";
 import { groupNodes, selectTarget, ungroupNode } from "./core/grouping.ts";
 import { getNode, isGroup } from "./core/scene.ts";
+import { centerOf, cornersOf, rotatePoint } from "./core/transform.ts";
+import { angleFromCenter, beginResize, resizeTo, type ResizeState } from "./interaction/resize.ts";
+import { paintList } from "./render/paintList.ts";
+import { worldToScreen } from "./core/viewport.ts";
 
 // ⑥ 界面层：只负责按钮和放画布的容器；画法全交给渲染层
 const stage = ref<HTMLDivElement | null>(null);
@@ -25,6 +29,8 @@ const message = ref("");
 const STORAGE_KEY = "tessera-document";
 // 现在"进入"了哪个组：null = 在最外层。点击选中、框选都只在这一层里挑
 const scope = ref<NodeId | null>(null);
+// doc 不是响应式的；每次 draw 让 tick +1，手柄位置这类"跟着 doc 变"的界面就会重算
+const tick = ref(0);
 const undoCount = ref(0);
 const redoCount = ref(0);
 
@@ -35,6 +41,7 @@ addNode(doc, { id: "B", parentId: null, x: 90, y: 60, width: 100, height: 100, r
 
 function draw() {
   renderer.render(doc, viewport.value, selection.value);
+  tick.value++;
   // History 是普通对象，Vue 看不见它的变化，所以每次画完把数字同步出来给按钮用
   undoCount.value = history.undoCount;
   redoCount.value = history.redoCount;
@@ -136,7 +143,13 @@ function onPointerDown(e: PointerEvent) {
 
 function onPointerMove(e: PointerEvent) {
   const screen = screenPointOf(e);
-  if (drags.length > 0) {
+  if (resizing) {
+    resizeTo(doc, resizing, screenToWorld(viewport.value, screen));
+    draw();
+  } else if (rotating) {
+    getNode(doc, rotating.id).rotation = angleFromCenter(rotating.center, screenToWorld(viewport.value, screen));
+    draw();
+  } else if (drags.length > 0) {
     const world = screenToWorld(viewport.value, screen);
     for (const d of drags) dragTo(doc, d, world);
     draw();
@@ -150,6 +163,13 @@ function onPointerMove(e: PointerEvent) {
 }
 
 function onPointerUp(e: PointerEvent) {
+  if (resizing || rotating) {
+    history.commit(doc); // 一次拉伸 / 一次旋转算一步
+    resizing = null;
+    rotating = null;
+    draw();
+    return;
+  }
   if (box.value) {
     // 屏幕上的框 → 画布上的框，再去比元素
     const a = screenToWorld(viewport.value, box.value.start);
@@ -219,6 +239,44 @@ function ungroupSelected() {
   draw();
 }
 
+// ---- 旋转、缩放手柄：只选中一个普通元素时出现 ----
+let resizing: ResizeState | null = null;
+let rotating: { id: NodeId; center: { x: number; y: number } } | null = null;
+
+/** 当前唯一选中的普通元素在清单里的那一条（画布坐标，带旋转）；没有就 null */
+function selectedItem() {
+  void tick.value; // 读一下 tick，让 Vue 知道 doc 变了要重算
+  if (selection.value.size !== 1) return null;
+  const id = [...selection.value][0]!;
+  const item = paintList(doc).find((it) => it.id === id);
+  return item && item.kind === "rect" ? item : null;
+}
+
+/** 两个手柄在屏幕上的位置：右下角 = 缩放；顶边中点再往外 24 像素 = 旋转 */
+function handlePositions() {
+  const item = selectedItem();
+  if (!item) return null;
+  const corners = cornersOf(item);
+  const center = centerOf(item);
+  const above = { x: center.x, y: item.y - 24 / viewport.value.zoom };
+  return {
+    resize: worldToScreen(viewport.value, corners[2]!),
+    rotate: worldToScreen(viewport.value, rotatePoint(above, center, item.rotation)),
+  };
+}
+const handleStyle = (p: { x: number; y: number }) => ({ left: `${p.x - 5}px`, top: `${p.y - 5}px` });
+
+function onHandleDown(kind: "resize" | "rotate", e: PointerEvent) {
+  e.stopPropagation(); // 别让画布的 pointerdown 再处理一次
+  const item = selectedItem();
+  if (!item) return;
+  const world = screenToWorld(viewport.value, screenPointOf(e));
+  history.begin(doc, [item.id]);
+  if (kind === "resize") resizing = beginResize(doc, item.id, world);
+  else rotating = { id: item.id, center: centerOf(item) };
+  stage.value!.setPointerCapture(e.pointerId);
+}
+
 // 双击：进入被点中的那个组，选它里面那一层
 function onDoubleClick(e: MouseEvent) {
   const world = screenToWorld(viewport.value, screenPointOf(e));
@@ -273,6 +331,7 @@ onBeforeUnmount(() => renderer.destroy());
     <button :disabled="redoCount === 0" @click="redo">重做 ({{ redoCount }})</button>
     <button @click="groupSelected">成组 (Ctrl+G)</button>
     <button @click="ungroupSelected">解组 (Ctrl+Shift+G)</button>
+    <span v-if="selectedItem()" class="tip">角度 {{ selectedItem()!.rotation }}°</span>
     <span v-if="scope" class="tip">已进入 {{ scope }}（点空白退出）</span>
     <button @click="save">保存</button>
     <button @click="load()">读取</button>
@@ -292,6 +351,10 @@ onBeforeUnmount(() => renderer.destroy());
     @dblclick="onDoubleClick"
   >
     <div v-if="box" class="box" :style="boxStyle()"></div>
+    <template v-if="handlePositions()">
+      <div class="handle resize" :style="handleStyle(handlePositions()!.resize)" @pointerdown="onHandleDown('resize', $event)"></div>
+      <div class="handle rotate" :style="handleStyle(handlePositions()!.rotate)" @pointerdown="onHandleDown('rotate', $event)"></div>
+    </template>
   </div>
 </template>
 
@@ -300,5 +363,8 @@ body { margin: 0; font-family: sans-serif; }
 .toolbar { padding: 8px; display: flex; gap: 12px; align-items: center; border-bottom: 1px solid #ddd; }
 .stage { position: relative; height: calc(100vh - 50px); background: #fafafa; touch-action: none; user-select: none; }
 .tip { color: #888; font-size: 12px; }
+.handle { position: absolute; width: 10px; height: 10px; background: #fff; border: 2px solid #1e90ff; z-index: 2; box-sizing: border-box; }
+.handle.resize { cursor: nwse-resize; }
+.handle.rotate { border-radius: 50%; cursor: grab; }
 .box { position: absolute; border: 1px solid #1e90ff; background: rgba(30, 144, 255, 0.08); pointer-events: none; z-index: 1; }
 </style>

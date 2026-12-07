@@ -52,6 +52,8 @@ export class DomRenderer implements RenderAdapter {
       el.style.width = `${item.width}px`;
       el.style.height = `${item.height}px`;
       el.style.background = item.fill ?? "transparent";
+      // 绕自己中心转（CSS 默认就绕中心），left/top 用的是没转时的左上角
+      el.style.transform = item.rotation ? `rotate(${item.rotation}deg)` : "";
       el.style.border = item.kind === "group" ? "1px dashed #888" : "none";
       // 选中的元素画一圈蓝色外框（outline 不占位置，不会把元素撑大）
       el.style.outline = selection.has(item.id) ? "2px solid #1e90ff" : "none";

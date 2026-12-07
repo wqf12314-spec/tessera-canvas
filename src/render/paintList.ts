@@ -1,5 +1,6 @@
 import type { NodeId, SceneDocument } from '../core/types.ts'
 import { getNode, isGroup } from '../core/scene.ts'
+import { boundsOfPoints, cornersOf } from '../core/transform.ts'
 
 /** 一条"要画什么"：坐标已经换成画布上的真实位置。 */
 export interface PaintItem {
@@ -10,6 +11,8 @@ export interface PaintItem {
   y: number
   width: number
   height: number
+  /** 绕自己中心转的角度（度）；组的框永远是正的，为 0 */
+  rotation: number
   fill: string | null
 }
 
@@ -38,19 +41,14 @@ export function paintList(doc: SceneDocument): PaintItem[] {
       y,
       width: node.width,
       height: node.height,
+      rotation: isGroup(node) ? 0 : node.rotation,
       fill: node.type === 'rect' ? node.fill : null,
     }
     items.push(item)
     if (isGroup(node) && node.children.length > 0) {
-      const boxes = node.children.map((childId) => visit(childId, x, y))
-      const left = Math.min(...boxes.map((b) => b.x))
-      const top = Math.min(...boxes.map((b) => b.y))
-      const right = Math.max(...boxes.map((b) => b.x + b.width))
-      const bottom = Math.max(...boxes.map((b) => b.y + b.height))
-      item.x = left
-      item.y = top
-      item.width = right - left
-      item.height = bottom - top
+      // 孩子可能转过：用它们转过以后的四个角来包
+      const corners = node.children.flatMap((childId) => cornersOf(visit(childId, x, y)))
+      Object.assign(item, boundsOfPoints(corners))
     }
     return item
   }

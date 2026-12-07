@@ -1,5 +1,6 @@
 import type { NodeId, SceneDocument } from '../core/types.ts'
 import { rectContains, rectIntersects, type Rect } from '../core/geometry.ts'
+import { boundsOfPoints, cornersOf } from '../core/transform.ts'
 import { paintList } from '../render/paintList.ts'
 
 /**
@@ -30,7 +31,9 @@ export function boxSelect(
   const hit = new Set<NodeId>()
   for (const item of paintList(doc)) {
     if (item.parentId !== scope) continue
-    const ok = mode === 'contain' ? rectContains(box, item) : rectIntersects(box, item)
+    // 转过的元素：完全包含 = 四个角都在框里；相交先用"包住四个角的正框"粗略判断（模块 10 换成 SAT）
+    const outline = boundsOfPoints(cornersOf(item))
+    const ok = mode === 'contain' ? rectContains(box, outline) : rectIntersects(box, outline)
     if (ok) hit.add(item.id)
   }
   return hit
