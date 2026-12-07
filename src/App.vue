@@ -9,6 +9,7 @@ import type { NodeId, Point } from "./core/types.ts";
 import { beginDrag, dragTo, type DragState } from "./interaction/drag.ts";
 import { DomRenderer } from "./render/DomRenderer.ts";
 import { History } from "./core/history.ts";
+import { deserialize, replaceDocument, serialize } from "./core/persist.ts";
 
 // ⑥ 界面层：只负责按钮和放画布的容器；画法全交给渲染层
 const stage = ref<HTMLDivElement | null>(null);
@@ -17,7 +18,9 @@ const renderer = new DomRenderer();
 // 视口、选中都是交互状态，不放进 doc（不存档、不进撤销）
 const viewport = ref(createViewport());
 const selection = ref(new Set<NodeId>());
-const history = new History();
+let history = new History();
+const message = ref("");
+const STORAGE_KEY = "tessera-document";
 const undoCount = ref(0);
 const redoCount = ref(0);
 
@@ -158,8 +161,34 @@ function boxStyle(): Record<string, string> {
   return { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px`, borderStyle: dashed };
 }
 
+// 保存：只存作品，不存视口、选中、历史
+function save() {
+  localStorage.setItem(STORAGE_KEY, serialize(doc));
+  message.value = "已保存";
+}
+
+// 读取：读坏了就提示，当前画布保持不动
+function load(silent = false) {
+  const text = localStorage.getItem(STORAGE_KEY);
+  if (text === null) {
+    if (!silent) message.value = "还没有存档";
+    return;
+  }
+  const result = deserialize(text);
+  if (!result.ok) {
+    message.value = `存档有问题，没有读取：${result.error}`;
+    return;
+  }
+  replaceDocument(doc, result.doc);
+  selection.value = new Set();
+  history = new History(); // 换了一份作品，旧的撤销记录对不上了
+  message.value = silent ? "已恢复上次的存档" : "已读取";
+  draw();
+}
+
 onMounted(() => {
   renderer.mount(stage.value!);
+  load(true); // 打开页面自动恢复
   draw();
 });
 onBeforeUnmount(() => renderer.destroy());
@@ -171,6 +200,9 @@ onBeforeUnmount(() => renderer.destroy());
     <button @click="raiseA">A 置顶</button>
     <button :disabled="undoCount === 0" @click="undo">撤销 ({{ undoCount }})</button>
     <button :disabled="redoCount === 0" @click="redo">重做 ({{ redoCount }})</button>
+    <button @click="save">保存</button>
+    <button @click="load()">读取</button>
+    <span v-if="message" class="tip">{{ message }}</span>
     <span>缩放 {{ Math.round(viewport.zoom * 100) }}%</span>
     <span>选中 {{ [...selection].join(", ") || "无" }}</span>
     <span class="tip">Shift 加选 · 空白处拖框（左→右整个框住，右→左碰到就算）· 空格或中键拖画布</span>
