@@ -22,5 +22,6 @@ npm run dev     # 开发页面（模块 2 之后才有画面）
 - [x] 模块 7 保存和恢复：`src/core/persist.ts`（只存作品、version + 旧存档迁移、读档逐层校验）
 - [x] 模块 8 组合和嵌套组：`src/core/grouping.ts`（成组 / 解组真实位置不变、组框现算、点子元素先选外层组、双击进组）
 - [x] 模块 9 旋转和缩放：`src/core/transform.ts`、`src/interaction/resize.ts`（绕中心旋转、逆变换命中、逆变换 - 计算 - 正变换缩放，固定对角不动）
+- [x] 模块 10 SAT：`src/core/sat.ts`（旋转矩形相交，框选"碰到就选"模式先用正框粗筛再用 SAT 精判）
 
 设计笔记：`E:\Claude存\画布项目笔记\`
