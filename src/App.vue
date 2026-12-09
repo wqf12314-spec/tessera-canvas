@@ -8,6 +8,8 @@ import { hitTest } from "./core/hitTest.ts";
 import type { NodeId, Point } from "./core/types.ts";
 import { beginDrag, dragTo, type DragState } from "./interaction/drag.ts";
 import { DomRenderer } from "./render/DomRenderer.ts";
+import { CanvasRenderer } from "./render/CanvasRenderer.ts";
+import type { RenderAdapter } from "./render/RenderAdapter.ts";
 import { History } from "./core/history.ts";
 import { deserialize, replaceDocument, serialize } from "./core/persist.ts";
 import { groupNodes, selectTarget, ungroupNode } from "./core/grouping.ts";
@@ -20,7 +22,10 @@ import { worldToScreen } from "./core/viewport.ts";
 // ⑥ 界面层：只负责按钮和放画布的容器；画法全交给渲染层
 const stage = ref<HTMLDivElement | null>(null);
 const doc = createDocument();
-const renderer = new DomRenderer();
+// 上层只认 RenderAdapter 接口；换渲染器只换这一个变量
+let renderer: RenderAdapter = new DomRenderer();
+const rendererName = ref<"DOM" | "Canvas">("DOM");
+const frameInfo = ref("");
 // 视口、选中都是交互状态，不放进 doc（不存档、不进撤销）
 const viewport = ref(createViewport());
 const selection = ref(new Set<NodeId>());
@@ -42,6 +47,18 @@ addNode(doc, { id: "B", parentId: null, x: 90, y: 60, width: 100, height: 100, r
 function draw() {
   renderer.render(doc, viewport.value, selection.value);
   tick.value++;
+  // Canvas 在下一帧才真的画；排在它后面再读"这一帧画了多少"
+  if (renderer instanceof CanvasRenderer) {
+    const canvasRenderer = renderer;
+    requestAnimationFrame(() => {
+      const f = canvasRenderer.lastFrame;
+      frameInfo.value =
+        f.kind === "full" ? "整张重画" :
+        f.kind === "dirty" ? `只画脏区 ${Math.round(f.area!.width)}×${Math.round(f.area!.height)}` : "没变化，跳过";
+    });
+  } else {
+    frameInfo.value = "";
+  }
   // History 是普通对象，Vue 看不见它的变化，所以每次画完把数字同步出来给按钮用
   undoCount.value = history.undoCount;
   redoCount.value = history.redoCount;
@@ -290,6 +307,15 @@ function onDoubleClick(e: MouseEvent) {
   }
 }
 
+// 切换渲染器：拆掉旧的、挂上新的，其他代码一行不改
+function switchRenderer() {
+  renderer.destroy();
+  renderer = rendererName.value === "DOM" ? new CanvasRenderer() : new DomRenderer();
+  rendererName.value = rendererName.value === "DOM" ? "Canvas" : "DOM";
+  renderer.mount(stage.value!);
+  draw();
+}
+
 // 保存：只存作品，不存视口、选中、历史
 function save() {
   localStorage.setItem(STORAGE_KEY, serialize(doc));
@@ -333,6 +359,8 @@ onBeforeUnmount(() => renderer.destroy());
     <button @click="ungroupSelected">解组 (Ctrl+Shift+G)</button>
     <span v-if="selectedItem()" class="tip">角度 {{ selectedItem()!.rotation }}°</span>
     <span v-if="scope" class="tip">已进入 {{ scope }}（点空白退出）</span>
+    <button @click="switchRenderer">渲染：{{ rendererName }}（点击切换）</button>
+    <span v-if="frameInfo" class="tip">{{ frameInfo }}</span>
     <button @click="save">保存</button>
     <button @click="load()">读取</button>
     <span v-if="message" class="tip">{{ message }}</span>
