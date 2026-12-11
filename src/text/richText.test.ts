@@ -24,10 +24,10 @@ test('在最开头插字：跟第一段', () => {
   assert.deepEqual(runTexts(insertText(sample(), 0, 'X')), ['Xab', 'cd', 'e'])
 })
 
-test('跨段删除：加粗段被删空就去掉', () => {
+test('跨段删除：加粗段被删空就去掉，两边普通的合成一段', () => {
   const r = deleteRange(sample(), 1, 4) // 删 "bcd"
   assert.equal(r.text, 'ae')
-  assert.deepEqual(runTexts(r), ['a', 'e'])
+  assert.deepEqual(runTexts(r), ['ae'])
 })
 
 test('全删光留一个空 run，再打字还能用', () => {

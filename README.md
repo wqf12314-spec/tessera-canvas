@@ -25,5 +25,6 @@ npm run dev     # 开发页面（模块 2 之后才有画面）
 - [x] 模块 10 SAT：`src/core/sat.ts`（旋转矩形相交，框选"碰到就选"模式先用正框粗筛再用 SAT 精判）
 - [x] 模块 11 Canvas 渲染：`src/render/CanvasRenderer.ts`、`frameScheduler.ts`、`dirtyRect.ts`（同一接口、rAF 一帧画一次、脏矩形只重画变化区域、devicePixelRatio）
 - [x] 模块 12 富文本选区和输入法：`src/text/selectionMap.ts`、`richText.ts`、`TextEditor.vue`（span 字数累加做 DOM 位置 ↔ 全文第几个字、数据驱动重画后放回光标、组字期间不改 DOM）
+- [x] 模块 13 样式区间拆分合并：`src/text/styleRuns.ts`（splitAt 在边界切开 → 区间内合并新样式 → normalize 合并相邻同样式；重叠样式共存、删字后自动合并；面板上选中文字点加粗 / 斜体 / 红色或 Ctrl+B / Ctrl+I）
 
 设计笔记：`E:\Claude存\画布项目笔记\`

@@ -3,6 +3,7 @@
  * runs 首尾相接、不重叠、盖满全文：[0,6) 普通、[6,8) 加粗、[8,9) 普通……
  * 浏览器里的 span 只是按这份数据画出来的，DOM 不当数据用。
  */
+import { normalize } from './styleRuns.ts'
 export interface TextStyle {
   bold?: boolean
   italic?: boolean
@@ -63,13 +64,13 @@ export function insertText(rich: RichText, at: number, str: string): RichText {
   return { text: rich.text.slice(0, at) + str + rich.text.slice(at), runs }
 }
 
-/** 删掉 [start, end) 的字。被删空的 run 去掉；全删光时留一个空 run，记住样式 */
+/** 删掉 [start, end) 的字。被删空的 run 去掉、相邻同样式合并；全删光时留一个空 run，记住样式 */
 export function deleteRange(rich: RichText, start: number, end: number): RichText {
   if (end <= start) return rich
   const cut = end - start
   // 删除点前面的不动，后面的往前挪 cut，落在被删区间里的缩到 start
   const move = (x: number) => (x <= start ? x : x >= end ? x - cut : start)
-  let runs = rich.runs.map((r) => ({ ...r, start: move(r.start), end: move(r.end) })).filter((r) => r.end > r.start)
-  if (runs.length === 0) runs = [{ start: 0, end: 0, style: rich.runs[0]?.style ?? {} }]
+  // 删完后两边可能样式一样（中间那段被删空了），normalize 把它们合回一段
+  const runs = normalize(rich.runs.map((r) => ({ ...r, start: move(r.start), end: move(r.end) })))
   return { text: rich.text.slice(0, start) + rich.text.slice(end), runs }
 }

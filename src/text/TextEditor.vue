@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 模块 12：富文本选区和输入法。
+ * 模块 12：富文本选区和输入法；模块 13：选中一段加粗 / 斜体 / 红色（样式区间拆分合并）。
  * 规则只有一条：DOM 只听数据的。
  *   - 普通输入（打字、删除、粘贴）：beforeinput 里拦下浏览器（preventDefault），
  *     先把光标换算成"第几个字"改数据，再按数据重画 span，最后把光标放回去。
@@ -10,6 +10,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { createSample, deleteRange, insertText, runTexts, type RichText, type TextStyle } from './richText.ts'
 import { offsetToSpanPos, readSelection, setCaret } from './selectionMap.ts'
+import { applyStyle, everyHas } from './styleRuns.ts'
 
 const root = ref<HTMLDivElement | null>(null)
 let rich: RichText = createSample()
@@ -28,8 +29,8 @@ function styleText(s: TextStyle): string {
   return parts.join('; ')
 }
 
-/** 按数据整段重画 span，再把光标放回第 caret 个字 */
-function render(caret: number | null) {
+/** 按数据整段重画 span，再把光标放回第 caret 个字（给了 caretEnd 就选中 [caret, caretEnd)） */
+function render(caret: number | null, caretEnd?: number) {
   const el = root.value!
   el.innerHTML = ''
   const texts = runTexts(rich)
@@ -40,7 +41,7 @@ function render(caret: number | null) {
     span.textContent = texts[i]!
     el.appendChild(span)
   })
-  if (caret !== null) setCaret(el, caret)
+  if (caret !== null) setCaret(el, caret, caretEnd ?? caret)
   runsView.value = rich.runs
     .map((r) => `[${r.start}, ${r.end})  "${rich.text.slice(r.start, r.end)}"  ${JSON.stringify(r.style)}`)
     .join('\n')
@@ -86,9 +87,34 @@ function onBeforeInput(ev: Event) {
       rich = deleteRange(rich, start, end)
       render(start)
       break
+    case 'formatBold': // Ctrl+B
+      toggleStyle('bold')
+      break
+    case 'formatItalic': // Ctrl+I
+      toggleStyle('italic')
+      break
     default:
     // 回车、浏览器自带撤销、Ctrl+B 之类这个练习不做，拦下来什么也不发生
   }
+}
+
+/** 工具栏：选中范围里全都有这个样式就去掉，否则加上 */
+const RED = '#e53935'
+type StyleKey = 'bold' | 'italic' | 'red'
+function toggleStyle(key: StyleKey) {
+  const sel = readSelection(root.value!)
+  if (!sel || sel.start === sel.end) {
+    info.value = '先选中一段字再点'
+    return
+  }
+  const { start, end } = sel
+  const has =
+    key === 'red'
+      ? everyHas(rich.runs, start, end, (s) => s.color === RED)
+      : everyHas(rich.runs, start, end, (s) => !!s[key])
+  const patch = key === 'red' ? { color: has ? undefined : RED } : { [key]: !has }
+  rich = { ...rich, runs: applyStyle(rich.runs, start, end, patch) }
+  render(start, end) // 重画后把选区放回去，方便接着点别的样式
 }
 
 function onCompositionStart() {
@@ -123,7 +149,13 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', updateInfo
 
 <template>
   <div class="text-panel" @pointerdown.stop @wheel.stop>
-    <div class="title">模块 12 · 富文本选区和输入法</div>
+    <div class="title">模块 12–13 · 富文本：选区、输入法、样式区间</div>
+    <div class="bar">
+      <!-- mousedown.prevent：点按钮时不让编辑框丢掉选区 -->
+      <button @mousedown.prevent @click="toggleStyle('bold')"><b>B</b> 加粗</button>
+      <button @mousedown.prevent @click="toggleStyle('italic')"><i>I</i> 斜体</button>
+      <button @mousedown.prevent @click="toggleStyle('red')" style="color: #e53935">红色</button>
+    </div>
     <div
       ref="root"
       class="editor"
@@ -146,6 +178,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', updateInfo
 <style scoped>
 .text-panel { position: fixed; right: 16px; bottom: 16px; width: 380px; padding: 10px; background: #fff; border: 1px solid #ccc; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.12); z-index: 10; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
 .title { font-weight: bold; }
+.bar { display: flex; gap: 6px; }
 .editor { border: 1px solid #bbb; border-radius: 4px; padding: 8px; min-height: 28px; font-size: 18px; white-space: pre-wrap; outline-color: #1e90ff; }
 .info { color: #555; }
 .wrong { color: #c62828; }
