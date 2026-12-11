@@ -18,6 +18,7 @@ import { centerOf, cornersOf, rotatePoint } from "./core/transform.ts";
 import { angleFromCenter, beginResize, resizeTo, type ResizeState } from "./interaction/resize.ts";
 import { paintList } from "./render/paintList.ts";
 import { worldToScreen } from "./core/viewport.ts";
+import TextEditor from "./text/TextEditor.vue";
 
 // ⑥ 界面层：只负责按钮和放画布的容器；画法全交给渲染层
 const stage = ref<HTMLDivElement | null>(null);
@@ -384,6 +385,7 @@ onBeforeUnmount(() => renderer.destroy());
       <div class="handle rotate" :style="handleStyle(handlePositions()!.rotate)" @pointerdown="onHandleDown('rotate', $event)"></div>
     </template>
   </div>
+  <TextEditor />
 </template>
 
 <style>
