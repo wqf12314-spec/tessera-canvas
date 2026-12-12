@@ -19,6 +19,7 @@ import { angleFromCenter, beginResize, resizeTo, type ResizeState } from "./inte
 import { paintList } from "./render/paintList.ts";
 import { worldToScreen } from "./core/viewport.ts";
 import TextEditor from "./text/TextEditor.vue";
+import { addBenchNodes, frameStats, measureFrames, removeBenchNodes, type FrameStats } from "./bench/benchmark.ts";
 
 // ⑥ 界面层：只负责按钮和放画布的容器；画法全交给渲染层
 const stage = ref<HTMLDivElement | null>(null);
@@ -63,6 +64,53 @@ function draw() {
   // History 是普通对象，Vue 看不见它的变化，所以每次画完把数字同步出来给按钮用
   undoCount.value = history.undoCount;
   redoCount.value = history.redoCount;
+}
+
+// ---------- 压测：N 个方块下，拖一个元素 / 缩放画布各 3 秒，量帧率 ----------
+type BenchRow = FrameStats & { renderer: string; count: number; scenario: string };
+const benchCount = ref(1000);
+const benchRunning = ref(false);
+const benchRows = ref<BenchRow[]>([]);
+let benchIds: NodeId[] = [];
+
+function clearBench() {
+  removeBenchNodes(doc, benchIds);
+  benchIds = [];
+  draw();
+}
+
+async function runBench(scenario: "drag" | "zoom") {
+  if (benchRunning.value) return;
+  benchRunning.value = true;
+  selection.value = new Set();
+  removeBenchNodes(doc, benchIds);
+  benchIds = addBenchNodes(doc, benchCount.value);
+  draw();
+  await measureFrames(500, () => {}); // 先等半秒，让第一次整张画完、页面稳定下来
+  const a = doc.nodes.A!;
+  const start = { x: a.x, y: a.y };
+  const vp0 = viewport.value;
+  const stamps = await measureFrames(3000, (elapsed) => {
+    const t = (elapsed / 1000) * Math.PI;
+    if (scenario === "drag") {
+      a.x = start.x + 120 * Math.sin(t * 2); // A 在小范围里来回晃，模拟拖拽
+      a.y = start.y + 60 * Math.sin(t * 3);
+    } else {
+      viewport.value = { ...vp0, zoom: vp0.zoom * (1 + 0.3 * Math.sin(t * 2)) }; // 画布一直缩放
+    }
+    draw();
+  });
+  a.x = start.x;
+  a.y = start.y;
+  viewport.value = vp0;
+  draw();
+  benchRows.value.push({
+    ...frameStats(stamps),
+    renderer: rendererName.value,
+    count: benchCount.value,
+    scenario: scenario === "drag" ? "拖一个元素" : "缩放画布",
+  });
+  benchRunning.value = false;
 }
 
 /** 撤销 / 重做可能让选中的组消失（比如撤销成组），把不存在的从选中里去掉 */
@@ -369,6 +417,28 @@ onBeforeUnmount(() => renderer.destroy());
     <span>选中 {{ [...selection].join(", ") || "无" }}</span>
     <span class="tip">Shift 加选 · 空白处拖框（左→右整个框住，右→左碰到就算）· 空格或中键拖画布</span>
   </div>
+  <div class="toolbar">
+    <span>压测</span>
+    <select v-model.number="benchCount" :disabled="benchRunning">
+      <option :value="1000">1000 个</option>
+      <option :value="5000">5000 个</option>
+      <option :value="10000">10000 个</option>
+    </select>
+    <button :disabled="benchRunning" @click="runBench('drag')">拖一个元素 3 秒</button>
+    <button :disabled="benchRunning" @click="runBench('zoom')">缩放画布 3 秒</button>
+    <button :disabled="benchRunning" @click="clearBench">清除压测方块</button>
+    <span class="tip">{{ benchRunning ? "测量中，别动鼠标…" : `当前渲染：${rendererName}。切换渲染后再测一遍，结果在左下角累计` }}</span>
+  </div>
+  <div v-if="benchRows.length" class="bench-panel" @pointerdown.stop>
+    <table>
+      <tr><th>渲染</th><th>数量</th><th>场景</th><th>平均 FPS</th><th>平均每帧</th><th>最慢一帧</th><th>掉帧</th></tr>
+      <tr v-for="(r, i) in benchRows" :key="i">
+        <td>{{ r.renderer }}</td><td>{{ r.count }}</td><td>{{ r.scenario }}</td><td>{{ r.avgFps }}</td>
+        <td>{{ r.avgMs }} ms</td><td>{{ r.worstMs }} ms</td><td>{{ r.jank }} / {{ r.frames }}</td>
+      </tr>
+    </table>
+    <button @click="benchRows = []">清空结果</button>
+  </div>
   <div
     ref="stage"
     class="stage"
@@ -391,10 +461,12 @@ onBeforeUnmount(() => renderer.destroy());
 <style>
 body { margin: 0; font-family: sans-serif; }
 .toolbar { padding: 8px; display: flex; gap: 12px; align-items: center; border-bottom: 1px solid #ddd; }
-.stage { position: relative; height: calc(100vh - 50px); background: #fafafa; touch-action: none; user-select: none; }
+.stage { position: relative; height: calc(100vh - 100px); background: #fafafa; touch-action: none; user-select: none; }
 .tip { color: #888; font-size: 12px; }
 .handle { position: absolute; width: 10px; height: 10px; background: #fff; border: 2px solid #1e90ff; z-index: 2; box-sizing: border-box; }
 .handle.resize { cursor: nwse-resize; }
 .handle.rotate { border-radius: 50%; cursor: grab; }
+.bench-panel { position: fixed; left: 16px; bottom: 16px; padding: 8px; background: #fff; border: 1px solid #ccc; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.12); z-index: 10; font-size: 12px; }
+.bench-panel td, .bench-panel th { padding: 2px 8px; text-align: left; }
 .box { position: absolute; border: 1px solid #1e90ff; background: rgba(30, 144, 255, 0.08); pointer-events: none; z-index: 1; }
 </style>

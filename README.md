@@ -3,13 +3,16 @@
 个人项目（2026-11 起）。Vue 3 + TypeScript。
 Tessera = 马赛克里的一块小砖：每个图元是一块砖，拼成整张画布。
 
+**在线体验**：https://wqf12314-spec.github.io/tessera-canvas/ （每次 push 到 main，GitHub Actions 自动跑测试、打包、发布）
+
 ## 运行
 需要 Node 22.6 以上（测试直接用 Node 自带的测试器跑 TypeScript）。
 
 ```bash
 npm install
 npm test        # 单元测试
-npm run dev     # 开发页面（模块 2 之后才有画面）
+npm run dev     # 开发页面
+npm run build   # 打包到 dist
 ```
 
 ## 进度
@@ -26,5 +29,25 @@ npm run dev     # 开发页面（模块 2 之后才有画面）
 - [x] 模块 11 Canvas 渲染：`src/render/CanvasRenderer.ts`、`frameScheduler.ts`、`dirtyRect.ts`（同一接口、rAF 一帧画一次、脏矩形只重画变化区域、devicePixelRatio）
 - [x] 模块 12 富文本选区和输入法：`src/text/selectionMap.ts`、`richText.ts`、`TextEditor.vue`（span 字数累加做 DOM 位置 ↔ 全文第几个字、数据驱动重画后放回光标、组字期间不改 DOM）
 - [x] 模块 13 样式区间拆分合并：`src/text/styleRuns.ts`（splitAt 在边界切开 → 区间内合并新样式 → normalize 合并相邻同样式；重叠样式共存、删字后自动合并；面板上选中文字点加粗 / 斜体 / 红色或 Ctrl+B / Ctrl+I）
+
+
+## 性能实测（2026-12-12）
+测法：页面"压测"栏往画布里加 N 个方块，连续 3 秒每帧改一次，用 `requestAnimationFrame` 时间戳算帧率（`src/bench/benchmark.ts`）。
+机器：本人 Windows 笔记本 + Chrome，显示器约 180Hz（帧率上限 180）。
+
+| 方块数 | 场景 | DOM 渲染 FPS | Canvas 渲染 FPS |
+|---|---|---|---|
+| 1000 | 拖一个元素 | 131 | 176.3 |
+| 1000 | 缩放画布 | 102.3 | 180 |
+| 5000 | 拖一个元素 | 24.4 | 180 |
+| 5000 | 缩放画布 | 8.4 | 161.3 |
+| 10000 | 拖一个元素 | 11.5 | 180 |
+| 10000 | 缩放画布 | 2.7 | 84.5 |
+
+怎么看：
+- **Canvas 拖一个元素一直是 180**（顶到刷新率）：脏矩形只重画元素旧位置和新位置合起来那一小块，跟总数关系不大。
+- **Canvas 缩放在 1 万个时降到 84.5**：视口变了要整张重画，1 万个都得画一遍，这是 Canvas 的真实代价。
+- **DOM 两个场景都随数量明显变慢**：1 万个 div 光是样式计算、排版和绘制就很重；而且当前 DomRenderer 每次 render 都把所有 div 的样式重设一遍（简单但没做差异更新），这部分还能优化。
+- 结论：元素少（1000 以内）两种都流畅；上到几千、一万，Canvas + 脏矩形 + rAF 合帧明显更稳，这也是做 RenderAdapter、两种渲染可切换的原因。
 
 设计笔记：`E:\Claude存\画布项目笔记\`
