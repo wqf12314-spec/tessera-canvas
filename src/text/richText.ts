@@ -74,3 +74,29 @@ export function deleteRange(rich: RichText, start: number, end: number): RichTex
   const runs = normalize(rich.runs.map((r) => ({ ...r, start: move(r.start), end: move(r.end) })))
   return { text: rich.text.slice(0, start) + rich.text.slice(end), runs }
 }
+
+/**
+ * 模块 15：按换行符 \n 把全文切成段落，返回每段的 [start, end)（不含 \n 本身）。
+ * 换行在数据里就是一个普通的字 \n，runs 照常盖满全文，不用为段落另存一份结构。
+ * 例："ab\ncd" → [0,2) [3,5)；"ab\n" → [0,2) [3,3)（最后一段是空段）；"" → [0,0)
+ */
+export function splitLines(text: string): { start: number; end: number }[] {
+  const lines: { start: number; end: number }[] = []
+  let start = 0
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\n') {
+      lines.push({ start, end: i })
+      start = i + 1
+    }
+  }
+  lines.push({ start, end: text.length })
+  return lines
+}
+
+/** 全文第 index 个字在第几段、这段的第几个字（都从 0 开始） */
+export function lineColOf(text: string, index: number): { line: number; col: number } {
+  const lines = splitLines(text)
+  const line = lines.findIndex((l) => index <= l.end)
+  const i = line < 0 ? lines.length - 1 : line
+  return { line: i, col: index - lines[i]!.start }
+}

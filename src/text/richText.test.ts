@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { deleteRange, fromPieces, insertText, runTexts } from './richText.ts'
+import { deleteRange, fromPieces, insertText, lineColOf, runTexts, splitLines } from './richText.ts'
 
 const B = { bold: true }
 const sample = () => fromPieces([['ab', {}], ['cd', B], ['e', {}]]) // [0,2) [2,4) 加粗 [4,5)
@@ -35,4 +35,19 @@ test('全删光留一个空 run，再打字还能用', () => {
   assert.equal(empty.text, '')
   assert.equal(empty.runs.length, 1)
   assert.deepEqual(runTexts(insertText(empty, 0, '新')), ['新'])
+})
+
+test('splitLines：按 \\n 切段，每段 [start, end) 不含换行符', () => {
+  assert.deepEqual(splitLines('ab\ncd'), [{ start: 0, end: 2 }, { start: 3, end: 5 }])
+  assert.deepEqual(splitLines('ab\n'), [{ start: 0, end: 2 }, { start: 3, end: 3 }]) // 末尾换行 = 多一个空段
+  assert.deepEqual(splitLines(''), [{ start: 0, end: 0 }])
+  assert.deepEqual(splitLines('\n\n'), [{ start: 0, end: 0 }, { start: 1, end: 1 }, { start: 2, end: 2 }])
+})
+
+test('换行就是插一个 \\n：加粗段里回车，runs 照常盖满全文', () => {
+  const r = insertText(fromPieces([['ab', {}], ['cd', B]]), 3, '\n') // c|d 中间回车
+  assert.equal(r.text, 'abc\nd')
+  assert.deepEqual(r.runs.map((x) => [x.start, x.end]), [[0, 2], [2, 5]])
+  assert.deepEqual(lineColOf(r.text, 4), { line: 1, col: 0 }) // \n 后面那个字 = 第 1 段开头
+  assert.deepEqual(lineColOf(r.text, 3), { line: 0, col: 3 }) // \n 前面 = 第 0 段末尾
 })

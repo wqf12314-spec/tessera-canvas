@@ -42,8 +42,9 @@ export function offsetToSpanPos(spanTexts: string[], index: number): SpanPos {
 
 const TEXT_NODE = 3
 
+/** 只算带 data-run 的 span；末尾换行的占位 <br> 不算 */
 function spansOf(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.children) as HTMLElement[]
+  return Array.from(root.querySelectorAll(':scope > [data-run]')) as HTMLElement[]
 }
 
 /** 浏览器给的 (node, offset) → 全文第几个字 */
@@ -57,7 +58,8 @@ export function domToOffset(root: HTMLElement, node: Node, offset: number): numb
   const el = node.nodeType === TEXT_NODE ? node.parentElement : (node as Element)
   const span = el?.closest('[data-run]') as HTMLElement | null
   const spanIndex = span ? spans.indexOf(span) : -1
-  if (spanIndex < 0) return 0
+  // 落在末尾换行的占位 <br> 上：就是全文最后
+  if (spanIndex < 0) return el?.hasAttribute('data-placeholder') ? texts.join('').length : 0
   // 文字节点：offset 就是 span 里第几个字；落在 span 元素本身：0 = 开头，其他 = 末尾
   const offsetInSpan = node.nodeType === TEXT_NODE ? offset : offset === 0 ? 0 : texts[spanIndex]!.length
   return spanPosToOffset(texts, { spanIndex, offsetInSpan })

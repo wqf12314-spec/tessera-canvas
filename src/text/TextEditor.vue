@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * 模块 12：富文本选区和输入法；模块 13：选中一段加粗 / 斜体 / 红色（样式区间拆分合并）。
+ * 模块 12：富文本选区和输入法；模块 13：选中一段加粗 / 斜体 / 红色（样式区间拆分合并）；
+ * 模块 15：回车换行、多段文字（换行在数据里就是一个 \n 字符）。
  * 规则只有一条：DOM 只听数据的。
  *   - 普通输入（打字、删除、粘贴）：beforeinput 里拦下浏览器（preventDefault），
  *     先把光标换算成"第几个字"改数据，再按数据重画 span，最后把光标放回去。
@@ -8,7 +9,7 @@
  *     组字结束拿到最终文字，再一次性写进数据、重画。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { createSample, deleteRange, insertText, runTexts, type RichText, type TextStyle } from './richText.ts'
+import { createSample, deleteRange, insertText, lineColOf, runTexts, splitLines, type RichText, type TextStyle } from './richText.ts'
 import { offsetToSpanPos, readSelection, setCaret } from './selectionMap.ts'
 import { applyStyle, everyHas } from './styleRuns.ts'
 
@@ -41,6 +42,12 @@ function render(caret: number | null, caretEnd?: number) {
     span.textContent = texts[i]!
     el.appendChild(span)
   })
+  // 全文以 \n 结尾时，最后一行是空的，浏览器不给它高度，光标放不上去 → 补一个占位 <br>（不算数据）
+  if (rich.text.endsWith('\n')) {
+    const br = document.createElement('br')
+    br.dataset.placeholder = ''
+    el.appendChild(br)
+  }
   if (caret !== null) setCaret(el, caret, caretEnd ?? caret)
   runsView.value = rich.runs
     .map((r) => `[${r.start}, ${r.end})  "${rich.text.slice(r.start, r.end)}"  ${JSON.stringify(r.style)}`)
@@ -54,9 +61,10 @@ function updateInfo() {
   const sel = readSelection(el)
   if (!sel) return
   const pos = offsetToSpanPos(runTexts(rich), sel.start)
+  const lc = lineColOf(rich.text, sel.start)
   info.value =
     sel.start === sel.end
-      ? `光标：全文第 ${sel.start} 个字 = 第 ${pos.spanIndex} 个 span 的第 ${pos.offsetInSpan} 个字`
+      ? `光标：全文第 ${sel.start} 个字 = 第 ${pos.spanIndex} 个 span 的第 ${pos.offsetInSpan} 个字 = 第 ${lc.line} 段第 ${lc.col} 个字（共 ${splitLines(rich.text).length} 段）`
       : `选中：[${sel.start}, ${sel.end})`
 }
 
@@ -72,11 +80,18 @@ function onBeforeInput(ev: Event) {
     case 'insertReplacementText':
     case 'insertFromPaste':
     case 'insertFromDrop': {
-      const str = (e.data ?? e.dataTransfer?.getData('text/plain') ?? '').replace(/\r?\n/g, ' ')
+      // 粘贴进来的换行统一成 \n（Windows 是 \r\n），保留换行
+      const str = (e.data ?? e.dataTransfer?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n')
       rich = insertText(deleteRange(rich, start, end), start, str)
       render(start + str.length)
       break
     }
+    case 'insertParagraph': // 回车
+    case 'insertLineBreak': // Shift+回车
+      // 不让浏览器自己插 <div> / <br>（那样 DOM 结构就跟数据对不上了），只往数据里插一个 \n
+      rich = insertText(deleteRange(rich, start, end), start, '\n')
+      render(start + 1)
+      break
     case 'deleteContentBackward':
       if (start === end) start = Math.max(0, start - 1)
       rich = deleteRange(rich, start, end)
@@ -94,7 +109,7 @@ function onBeforeInput(ev: Event) {
       toggleStyle('italic')
       break
     default:
-    // 回车、浏览器自带撤销、Ctrl+B 之类这个练习不做，拦下来什么也不发生
+    // 浏览器自带撤销之类这个练习不做，拦下来什么也不发生
   }
 }
 
@@ -149,7 +164,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', updateInfo
 
 <template>
   <div class="text-panel" @pointerdown.stop @wheel.stop>
-    <div class="title">模块 12–13 · 富文本：选区、输入法、样式区间</div>
+    <div class="title">模块 12–15 · 富文本：选区、输入法、样式区间、回车换行</div>
     <div class="bar">
       <!-- mousedown.prevent：点按钮时不让编辑框丢掉选区 -->
       <button @mousedown.prevent @click="toggleStyle('bold')"><b>B</b> 加粗</button>
