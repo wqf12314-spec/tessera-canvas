@@ -9,6 +9,7 @@ import type { NodeId, Point } from "./core/types.ts";
 import { beginDrag, dragTo, type DragState } from "./interaction/drag.ts";
 import { DomRenderer } from "./render/DomRenderer.ts";
 import { CanvasRenderer } from "./render/CanvasRenderer.ts";
+import { WebGLRenderer } from "./render/WebGLRenderer.ts";
 import type { RenderAdapter } from "./render/RenderAdapter.ts";
 import { History } from "./core/history.ts";
 import { deserialize, replaceDocument, serialize } from "./core/persist.ts";
@@ -26,7 +27,7 @@ const stage = ref<HTMLDivElement | null>(null);
 const doc = createDocument();
 // 上层只认 RenderAdapter 接口；换渲染器只换这一个变量
 let renderer: RenderAdapter = new DomRenderer();
-const rendererName = ref<"DOM" | "Canvas">("DOM");
+const rendererName = ref<"DOM" | "Canvas" | "WebGL">("DOM");
 const frameInfo = ref("");
 // 视口、选中都是交互状态，不放进 doc（不存档、不进撤销）
 const viewport = ref(createViewport());
@@ -57,6 +58,12 @@ function draw() {
       frameInfo.value =
         f.kind === "full" ? "整张重画" :
         f.kind === "dirty" ? `只画脏区 ${Math.round(f.area!.width)}×${Math.round(f.area!.height)}` : "没变化，跳过";
+    });
+  } else if (renderer instanceof WebGLRenderer) {
+    const glRenderer = renderer;
+    requestAnimationFrame(() => {
+      const f = glRenderer.lastFrame;
+      frameInfo.value = `${f.triangles} 个三角形，${f.drawCalls} 次绘制，上传方块 ${f.uploaded}`;
     });
   } else {
     frameInfo.value = "";
@@ -359,8 +366,10 @@ function onDoubleClick(e: MouseEvent) {
 // 切换渲染器：拆掉旧的、挂上新的，其他代码一行不改
 function switchRenderer() {
   renderer.destroy();
-  renderer = rendererName.value === "DOM" ? new CanvasRenderer() : new DomRenderer();
-  rendererName.value = rendererName.value === "DOM" ? "Canvas" : "DOM";
+  // DOM → Canvas → WebGL → DOM 轮着换；上层只认 RenderAdapter，换哪个都只改这一个变量
+  const next = rendererName.value === "DOM" ? "Canvas" : rendererName.value === "Canvas" ? "WebGL" : "DOM";
+  renderer = next === "Canvas" ? new CanvasRenderer() : next === "WebGL" ? new WebGLRenderer() : new DomRenderer();
+  rendererName.value = next;
   renderer.mount(stage.value!);
   draw();
 }
