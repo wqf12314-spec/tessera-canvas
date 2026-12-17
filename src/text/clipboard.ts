@@ -4,7 +4,7 @@
  *   sliceRich：剪下 [start, end) 这一截，胶带坐标从 0 重新算
  *   insertRich：在 at 处把尺子剪开，左半截 + 剪下的那截 + 右半截，首尾接起来
  */
-import type { RichText, TextRun, TextStyle } from './richText.ts'
+import { parasAfterInsert, type RichText, type TextRun, type TextStyle } from './richText.ts'
 import { normalize } from './styleRuns.ts'
 
 /** 截出 [start, end) 的文字和样式区间，区间坐标从 0 重新算 */
@@ -41,13 +41,15 @@ export function concatRich(parts: RichText[]): RichText {
 /** 在第 at 个字处插入一段带样式的文字（粘贴用） */
 export function insertRich(rich: RichText, at: number, piece: RichText): RichText {
   if (piece.text.length === 0) return rich
-  return concatRich([sliceRich(rich, 0, at), piece, sliceRich(rich, at, rich.text.length)])
+  const joined = concatRich([sliceRich(rich, 0, at), piece, sliceRich(rich, at, rich.text.length)])
+  // 段落对齐：粘进来的换行跟打回车一样，新段跟着当前段的对齐
+  return { ...joined, ...parasAfterInsert(rich, at, piece.text) }
 }
 
 /** 剪贴板里我们自己的格式；外面复制来的内容没有这个类型，只能拿纯文本 */
 export const RICH_MIME = 'application/x-tessera-rich'
 
-const ALLOWED: (keyof TextStyle)[] = ['bold', 'italic', 'color', 'fontSize']
+const ALLOWED: (keyof TextStyle)[] = ['bold', 'italic', 'underline', 'strike', 'color', 'fontSize']
 
 /**
  * 读剪贴板里的内部格式。剪贴板内容不可信（可能被别的网页写进来），
@@ -67,7 +69,7 @@ export function parseRichClipboard(json: string): RichText | null {
       const style: TextStyle = {}
       for (const key of ALLOWED) {
         const v = raw[key]
-        if ((key === 'bold' || key === 'italic') && v === true) style[key] = true
+        if ((key === 'bold' || key === 'italic' || key === 'underline' || key === 'strike') && v === true) style[key] = true
         if (key === 'color' && typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v)) style.color = v
         if (key === 'fontSize' && typeof v === 'number' && v > 0 && v < 200) style.fontSize = v
       }

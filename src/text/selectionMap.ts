@@ -5,7 +5,8 @@
  * 数据要的是"整段文字的第几个字"。两头靠"前面所有 span 的字数加起来"来回换算。
  *
  * 换算的核心（spanPosToOffset / offsetToSpanPos）只吃字符串数组，不碰 DOM，所以能用 node 直接测；
- * 下面的 domToOffset / offsetToDom 只是把 DOM 节点翻译成"第几个 span"再调用它们。
+ * 模块 17 加了段落以后，DOM 版改成渲染时把"从全文第几个字开始"直接写在元素上（data-start），
+ * 原理一样，只是累加提前做好了。
  */
 
 /** 光标落在第几个 span 的第几个字 */
@@ -39,41 +40,51 @@ export function offsetToSpanPos(spanTexts: string[], index: number): SpanPos {
 }
 
 // ---------- 下面是 DOM 版，只在浏览器里用 ----------
+//
+// 模块 17 起，每段文字渲染成一个 <div data-para data-start>（对齐要按段设，段得是块元素），
+// 段里每截样式是一个 <span data-run data-start>。\n 本身不进 DOM，换行由 div 撑出来。
+// data-start 就是"前面所有字数加起来"的结果，渲染时算好写在元素上，换算时直接拿来用：
+//   全文第几个字 = span 的 data-start + span 里的偏移
 
 const TEXT_NODE = 3
 
-/** 只算带 data-run 的 span；末尾换行的占位 <br> 不算 */
-function spansOf(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.querySelectorAll(':scope > [data-run]')) as HTMLElement[]
+function parasIn(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll(':scope > [data-para]')) as HTMLElement[]
 }
+
+const startOf = (el: HTMLElement) => Number(el.dataset.start)
+const endOf = (el: HTMLElement) => startOf(el) + (el.textContent ?? '').length
 
 /** 浏览器给的 (node, offset) → 全文第几个字 */
 export function domToOffset(root: HTMLElement, node: Node, offset: number): number {
-  const spans = spansOf(root)
-  const texts = spans.map((s) => s.textContent ?? '')
-  // 光标落在最外层 div 上时，offset 的意思是"第几个孩子前面"
-  if (node === root) {
-    return spanPosToOffset(texts, { spanIndex: Math.min(offset, spans.length), offsetInSpan: 0 })
-  }
+  const paras = parasIn(root)
+  if (paras.length === 0) return 0
+  // 光标落在最外层 div 上：offset 是"第几段前面"
+  if (node === root) return offset < paras.length ? startOf(paras[offset]!) : endOf(paras[paras.length - 1]!)
   const el = node.nodeType === TEXT_NODE ? node.parentElement : (node as Element)
   const span = el?.closest('[data-run]') as HTMLElement | null
-  const spanIndex = span ? spans.indexOf(span) : -1
-  // 落在末尾换行的占位 <br> 上：就是全文最后
-  if (spanIndex < 0) return el?.hasAttribute('data-placeholder') ? texts.join('').length : 0
-  // 文字节点：offset 就是 span 里第几个字；落在 span 元素本身：0 = 开头，其他 = 末尾
-  const offsetInSpan = node.nodeType === TEXT_NODE ? offset : offset === 0 ? 0 : texts[spanIndex]!.length
-  return spanPosToOffset(texts, { spanIndex, offsetInSpan })
+  if (span && root.contains(span)) {
+    // 文字节点：offset 就是 span 里第几个字；落在 span 元素本身：0 = 开头，其他 = 末尾
+    if (node.nodeType === TEXT_NODE) return startOf(span) + offset
+    return offset === 0 ? startOf(span) : endOf(span)
+  }
+  // 落在段落 div 上（空段、占位 <br>）：0 = 段首，其他 = 段尾
+  const para = el?.closest('[data-para]') as HTMLElement | null
+  if (para && root.contains(para)) return offset === 0 ? startOf(para) : endOf(para)
+  return 0
 }
 
 /** 全文第几个字 → 浏览器要的 (node, offset)，用来建 Range 放光标 */
 export function offsetToDom(root: HTMLElement, index: number): { node: Node; offset: number } {
-  const spans = spansOf(root)
-  const pos = offsetToSpanPos(spans.map((s) => s.textContent ?? ''), index)
-  const span = spans[pos.spanIndex]
-  if (!span) return { node: root, offset: 0 }
-  const text = span.firstChild
-  if (!text) return { node: span, offset: 0 } // 空 span 里没有文字节点
-  return { node: text, offset: pos.offsetInSpan }
+  const paras = parasIn(root)
+  if (paras.length === 0) return { node: root, offset: 0 }
+  // 先找段：段首 <= index <= 段尾（index 正好是 \n 的位置 = 这段的末尾）
+  const para = paras.find((p) => startOf(p) <= index && index <= endOf(p)) ?? paras[paras.length - 1]!
+  const spans = Array.from(para.querySelectorAll('[data-run]')) as HTMLElement[]
+  // 再找段里的 span；交界处算前一个 span 的末尾（打字跟着左边那段的样式走）
+  const span = spans.find((sp) => startOf(sp) <= index && index <= endOf(sp))
+  if (!span || !span.firstChild) return { node: para, offset: 0 } // 空段：光标放在段首
+  return { node: span.firstChild, offset: Math.min(index - startOf(span), span.firstChild.textContent!.length) }
 }
 
 /** 读当前选区，换成全文的 [start, end)；光标不在 root 里就返回 null */

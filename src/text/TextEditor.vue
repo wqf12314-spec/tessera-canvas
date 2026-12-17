@@ -2,7 +2,9 @@
 /**
  * 模块 12：富文本选区和输入法；模块 13：选中一段加粗 / 斜体 / 红色（样式区间拆分合并）；
  * 模块 15：回车换行、多段文字（换行在数据里就是一个 \n 字符）；
- * 模块 16：撤销重做（连续打字合并成一步）、复制粘贴带样式（外面复制来的只取纯文本）。
+ * 模块 16：撤销重做（连续打字合并成一步）、复制粘贴带样式（外面复制来的只取纯文本）；
+ * 模块 17：下划线 / 删除线 / 字号 / 颜色（字符级，进 runs）、对齐（段落级，进 paras）；
+ *   工具栏回显：光标处看左边那个字（styleAt），选中一段看"全都有才亮"（everyHas）。
  * 所有修改都走 edit()：先记一步撤销，再换数据、重画。
  * 规则只有一条：DOM 只听数据的。
  *   - 普通输入（打字、删除、粘贴）：beforeinput 里拦下浏览器（preventDefault），
@@ -11,9 +13,9 @@
  *     组字结束拿到最终文字，再一次性写进数据、重画。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { createSample, deleteRange, insertText, lineColOf, runTexts, splitLines, type RichText, type TextStyle } from './richText.ts'
+import { createSample, deleteRange, insertText, lineColOf, parasOf, runTexts, setAlign, splitLines, type Align, type RichText, type TextStyle } from './richText.ts'
 import { offsetToSpanPos, readSelection, setCaret } from './selectionMap.ts'
-import { applyStyle, everyHas } from './styleRuns.ts'
+import { applyStyle, everyHas, styleAt } from './styleRuns.ts'
 import { insertRich, parseRichClipboard, RICH_MIME, sliceRich } from './clipboard.ts'
 import { TextHistory, type EditKind } from './textHistory.ts'
 
@@ -27,6 +29,11 @@ let compositionRange = { start: 0, end: 0 } // 组字开始时选中的范围
 let history = new TextHistory(500)
 const undoCount = ref(0)
 const redoCount = ref(0)
+/** 工具栏现在显示的状态（光标 / 选区一动就重算） */
+const DEFAULT_SIZE = 18
+const toolbar = ref({ bold: false, italic: false, underline: false, strike: false, color: '#000000', fontSize: String(DEFAULT_SIZE), align: 'left' as Align })
+/** 编辑框里最后一次的选区：点颜色框 / 字号下拉时焦点会离开编辑框、选区读不到，就用这个 */
+let lastSel: { start: number; end: number } | null = null
 /** 上次从这个编辑器复制的内容：万一浏览器没把我们的内部格式放进剪贴板，纯文本对得上就用它 */
 let lastCopied: RichText | null = null
 
@@ -74,29 +81,43 @@ function styleText(s: TextStyle): string {
   const parts: string[] = []
   if (s.bold) parts.push('font-weight: bold')
   if (s.italic) parts.push('font-style: italic')
+  const lines = [s.underline && 'underline', s.strike && 'line-through'].filter(Boolean)
+  if (lines.length) parts.push(`text-decoration: ${lines.join(' ')}`)
   if (s.color) parts.push(`color: ${s.color}`)
   if (s.fontSize) parts.push(`font-size: ${s.fontSize}px`)
   return parts.join('; ')
 }
 
-/** 按数据整段重画 span，再把光标放回第 caret 个字（给了 caretEnd 就选中 [caret, caretEnd)） */
+/**
+ * 按数据整个重画，再把光标放回第 caret 个字（给了 caretEnd 就选中 [caret, caretEnd)）。
+ * 每段一个 <div>（对齐设在 div 上），段里每截样式一个 <span>；
+ * 每个元素都写上 data-start = 它从全文第几个字开始，选区换算直接用。\n 不进 DOM，换行靠 div。
+ */
 function render(caret: number | null, caretEnd?: number) {
   const el = root.value!
   el.innerHTML = ''
-  const texts = runTexts(rich)
-  rich.runs.forEach((run, i) => {
-    const span = document.createElement('span')
-    span.dataset.run = String(i)
-    span.setAttribute('style', styleText(run.style))
-    span.textContent = texts[i]!
-    el.appendChild(span)
+  const paras = parasOf(rich)
+  splitLines(rich.text).forEach((line, li) => {
+    const div = document.createElement('div')
+    div.dataset.para = String(li)
+    div.dataset.start = String(line.start)
+    div.style.textAlign = paras[li]!.align ?? 'left'
+    rich.runs.forEach((run, ri) => {
+      // 这截样式跟这一段重叠的部分（开头取大、结尾取小，跟 sliceRich 一样）
+      const s = Math.max(run.start, line.start)
+      const e = Math.min(run.end, line.end)
+      if (s >= e) return
+      const span = document.createElement('span')
+      span.dataset.run = String(ri)
+      span.dataset.start = String(s)
+      span.setAttribute('style', styleText(run.style))
+      span.textContent = rich.text.slice(s, e)
+      div.appendChild(span)
+    })
+    // 空段：浏览器不给高度，光标放不上去 → 补一个占位 <br>（不算数据）
+    if (!div.firstChild) div.appendChild(document.createElement('br'))
+    el.appendChild(div)
   })
-  // 全文以 \n 结尾时，最后一行是空的，浏览器不给它高度，光标放不上去 → 补一个占位 <br>（不算数据）
-  if (rich.text.endsWith('\n')) {
-    const br = document.createElement('br')
-    br.dataset.placeholder = ''
-    el.appendChild(br)
-  }
   if (caret !== null) setCaret(el, caret, caretEnd ?? caret)
   runsView.value = rich.runs
     .map((r) => `[${r.start}, ${r.end})  "${rich.text.slice(r.start, r.end)}"  ${JSON.stringify(r.style)}`)
@@ -109,12 +130,38 @@ function updateInfo() {
   if (!el) return
   const sel = readSelection(el)
   if (!sel) return
+  lastSel = sel
   const pos = offsetToSpanPos(runTexts(rich), sel.start)
   const lc = lineColOf(rich.text, sel.start)
   info.value =
     sel.start === sel.end
       ? `光标：全文第 ${sel.start} 个字 = 第 ${pos.spanIndex} 个 span 的第 ${pos.offsetInSpan} 个字 = 第 ${lc.line} 段第 ${lc.col} 个字（共 ${splitLines(rich.text).length} 段）`
       : `选中：[${sel.start}, ${sel.end})`
+  updateToolbar(sel.start, sel.end)
+}
+
+/** 工具栏回显：光标处看左边那个字；选中一段时"全都有才亮"，字号 / 颜色不统一就显示空 */
+function updateToolbar(start: number, end: number) {
+  const align = parasOf(rich)[lineColOf(rich.text, start).line]?.align ?? 'left'
+  if (start === end) {
+    const s = styleAt(rich.runs, start)
+    toolbar.value = {
+      bold: !!s.bold, italic: !!s.italic, underline: !!s.underline, strike: !!s.strike,
+      color: s.color ?? '#000000', fontSize: String(s.fontSize ?? DEFAULT_SIZE), align,
+    }
+    return
+  }
+  const all = (test: (s: TextStyle) => boolean) => everyHas(rich.runs, start, end, test)
+  const first = styleAt(rich.runs, start + 1) // 选区第一个字
+  const size = first.fontSize ?? DEFAULT_SIZE
+  const color = first.color ?? '#000000'
+  toolbar.value = {
+    bold: all((s) => !!s.bold), italic: all((s) => !!s.italic),
+    underline: all((s) => !!s.underline), strike: all((s) => !!s.strike),
+    color: all((s) => (s.color ?? '#000000') === color) ? color : '#000000',
+    fontSize: all((s) => (s.fontSize ?? DEFAULT_SIZE) === size) ? String(size) : '',
+    align,
+  }
 }
 
 function onBeforeInput(ev: Event) {
@@ -163,28 +210,58 @@ function onBeforeInput(ev: Event) {
     case 'formatItalic': // Ctrl+I
       toggleStyle('italic')
       break
+    case 'formatUnderline': // Ctrl+U
+      toggleStyle('underline')
+      break
+    case 'formatStrikeThrough':
+      toggleStyle('strike')
+      break
     default:
     // 浏览器自带撤销之类这个练习不做，拦下来什么也不发生
   }
 }
 
-/** 工具栏：选中范围里全都有这个样式就去掉，否则加上 */
-const RED = '#e53935'
-type StyleKey = 'bold' | 'italic' | 'red'
-function toggleStyle(key: StyleKey) {
-  const sel = readSelection(root.value!)
+/** 字符级样式只对选中的字生效；没选中就提示 */
+function selectedRange(): { start: number; end: number } | null {
+  const sel = readSelection(root.value!) ?? lastSel
   if (!sel || sel.start === sel.end) {
     info.value = '先选中一段字再点'
-    return
+    return null
   }
-  const { start, end } = sel
-  const has =
-    key === 'red'
-      ? everyHas(rich.runs, start, end, (s) => s.color === RED)
-      : everyHas(rich.runs, start, end, (s) => !!s[key])
-  const patch = key === 'red' ? { color: has ? undefined : RED } : { [key]: !has }
+  return sel
+}
+
+/** 工具栏开关类样式：选中范围里全都有就去掉，否则加上 */
+type ToggleKey = 'bold' | 'italic' | 'underline' | 'strike'
+function toggleStyle(key: ToggleKey) {
+  const sel = selectedRange()
+  if (!sel) return
+  const has = everyHas(rich.runs, sel.start, sel.end, (s) => !!s[key])
   // 重画后把选区放回去，方便接着点别的样式
-  edit({ ...rich, runs: applyStyle(rich.runs, start, end, patch) }, 'style', start, start, end)
+  edit({ ...rich, runs: applyStyle(rich.runs, sel.start, sel.end, { [key]: !has }) }, 'style', sel.start, sel.start, sel.end)
+}
+
+/** 颜色、字号：选中的字统一改成这个值（走的还是模块 13 的 applyStyle） */
+function setValueStyle(patch: TextStyle) {
+  const sel = selectedRange()
+  if (!sel) return
+  edit({ ...rich, runs: applyStyle(rich.runs, sel.start, sel.end, patch) }, 'style', sel.start, sel.start, sel.end)
+}
+
+function onColor(e: Event) {
+  setValueStyle({ color: (e.target as HTMLInputElement).value })
+}
+
+function onFontSize(e: Event) {
+  const size = Number((e.target as HTMLSelectElement).value)
+  setValueStyle({ fontSize: size === DEFAULT_SIZE ? undefined : size })
+}
+
+/** 对齐是段落级：只有光标也能设，改的是光标 / 选区碰到的那几段 */
+function onAlign(align: Align) {
+  const sel = readSelection(root.value!)
+  if (!sel) return
+  edit(setAlign(rich, sel.start, sel.end, align), 'style', sel.start, sel.start, sel.end === sel.start ? undefined : sel.end)
 }
 
 function onCompositionStart() {
@@ -243,6 +320,7 @@ function onPaste(e: ClipboardEvent) {
 }
 
 function reset() {
+  lastSel = null
   history = new TextHistory(500)
   undoCount.value = 0
   redoCount.value = 0
@@ -259,12 +337,23 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', updateInfo
 
 <template>
   <div class="text-panel" @pointerdown.stop @wheel.stop>
-    <div class="title">模块 12–16 · 富文本：选区、输入法、样式、换行、撤销、复制粘贴</div>
+    <div class="title">模块 12–17 · 富文本：选区、输入法、样式、换行、撤销、复制粘贴、工具栏回显</div>
     <div class="bar">
       <!-- mousedown.prevent：点按钮时不让编辑框丢掉选区 -->
-      <button @mousedown.prevent @click="toggleStyle('bold')"><b>B</b> 加粗</button>
-      <button @mousedown.prevent @click="toggleStyle('italic')"><i>I</i> 斜体</button>
-      <button @mousedown.prevent @click="toggleStyle('red')" style="color: #e53935">红色</button>
+      <button @mousedown.prevent :class="{ on: toolbar.bold }" title="加粗 Ctrl+B" @click="toggleStyle('bold')"><b>B</b></button>
+      <button @mousedown.prevent :class="{ on: toolbar.italic }" title="斜体 Ctrl+I" @click="toggleStyle('italic')"><i>I</i></button>
+      <button @mousedown.prevent :class="{ on: toolbar.underline }" title="下划线 Ctrl+U" @click="toggleStyle('underline')"><u>U</u></button>
+      <button @mousedown.prevent :class="{ on: toolbar.strike }" title="删除线" @click="toggleStyle('strike')"><s>S</s></button>
+      <input type="color" title="颜色" :value="toolbar.color" @mousedown.stop @change="onColor" />
+      <select title="字号" :value="toolbar.fontSize" @change="onFontSize">
+        <option value="" disabled>混合</option>
+        <option v-for="n in [12, 14, 18, 24, 32]" :key="n" :value="String(n)">{{ n }}</option>
+      </select>
+    </div>
+    <div class="bar">
+      <button v-for="a in (['left', 'center', 'right'] as const)" :key="a" @mousedown.prevent :class="{ on: toolbar.align === a }" @click="onAlign(a)">
+        {{ a === 'left' ? '靠左' : a === 'center' ? '居中' : '靠右' }}
+      </button>
       <button @mousedown.prevent :disabled="!undoCount" @click="undo">撤销 ({{ undoCount }})</button>
       <button @mousedown.prevent :disabled="!redoCount" @click="redo">重做 ({{ redoCount }})</button>
     </div>
@@ -293,7 +382,9 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', updateInfo
 <style scoped>
 .text-panel { position: fixed; right: 16px; bottom: 16px; width: 380px; padding: 10px; background: #fff; border: 1px solid #ccc; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.12); z-index: 10; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
 .title { font-weight: bold; }
-.bar { display: flex; gap: 6px; }
+.bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.bar button.on { background: #1e90ff; color: #fff; border-color: #1e90ff; }
+.bar input[type="color"] { width: 32px; height: 24px; padding: 0; border: 1px solid #bbb; }
 .editor { border: 1px solid #bbb; border-radius: 4px; padding: 8px; min-height: 28px; font-size: 18px; white-space: pre-wrap; outline-color: #1e90ff; }
 .info { color: #555; }
 .wrong { color: #c62828; }

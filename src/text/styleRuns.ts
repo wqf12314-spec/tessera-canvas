@@ -85,3 +85,13 @@ export function everyHas(
     .filter((r) => r.end > start && r.start < end)
     .every((r) => test(r.style));
 }
+
+/**
+ * 模块 17：光标处的样式 = 光标左边那个字的样式（在最开头就看第一个字）。
+ * 跟 insertText 的规矩一致：新打的字跟着左边那段走，所以工具栏亮的就是"接下来打的字会是什么样"。
+ */
+export function styleAt(runs: TextRun[], index: number): TextStyle {
+  const target = index <= 0 ? 0 : index - 1
+  const run = runs.find((r) => r.start <= target && target < r.end) ?? runs[runs.length - 1]
+  return cleanStyle(run?.style ?? {})
+}
