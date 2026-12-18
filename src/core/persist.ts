@@ -87,6 +87,9 @@ function checkNode(key: string, node: unknown): string | null {
     if (typeof node.fill !== 'string') return `${key} 缺少 fill`
   } else if (node.type === 'group') {
     if (!Array.isArray(node.children)) return `${key} 缺少 children`
+  } else if (node.type === 'text') {
+    const rich = node.rich
+    if (!isObject(rich) || typeof rich.text !== 'string' || !Array.isArray(rich.runs)) return `${key} 的文字内容不对`
   } else {
     return `${key} 的类型不认识：${String(node.type)}`
   }

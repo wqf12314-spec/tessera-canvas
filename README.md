@@ -30,6 +30,10 @@ npm run build   # 打包到 dist
 - [x] 模块 12 富文本选区和输入法：`src/text/selectionMap.ts`、`richText.ts`、`TextEditor.vue`（span 字数累加做 DOM 位置 ↔ 全文第几个字、数据驱动重画后放回光标、组字期间不改 DOM）
 - [x] 模块 13 样式区间拆分合并：`src/text/styleRuns.ts`（splitAt 在边界切开 → 区间内合并新样式 → normalize 合并相邻同样式；重叠样式共存、删字后自动合并；面板上选中文字点加粗 / 斜体 / 红色或 Ctrl+B / Ctrl+I）
 - [x] 模块 14 WebGL 渲染器：`src/render/WebGLRenderer.ts`、`webglMath.ts`（同一个 RenderAdapter 接口；矩形拆成两个三角形，整张图批量一次 drawArrays；视口作为 uniform 交给着色器；顶点常驻 GPU，只缩放平移时不上传、拖动时只上传变了的方块；DOM → Canvas → WebGL 轮换）
+- [x] 模块 15 回车换行和多段文字：`src/text/richText.ts`（换行就是一个 `\n` 字，runs 规矩不变；`splitLines` 切段；拦下浏览器自己插的 div / br）
+- [x] 模块 16 文本撤销重做 + 复制粘贴：`src/text/textHistory.ts`、`clipboard.ts`（连续打字合并成一步：同类型 + 500ms 内 + 光标接着；复制放纯文本 + 内部格式两份，外部内容只取纯文本防 XSS；`sliceRich` / `insertRich`）
+- [x] 模块 17 更多样式和工具栏回显：`src/text/styleRuns.ts`（下划线 / 删除线 / 字号 / 颜色走字符级 runs，对齐是段落级单独存 `paras`；光标处样式 = 左边那个字 `styleAt`，选区"全都有才亮"）
+- [x] 模块 18 文本框上画布：`src/text/layout.ts`、`canvasText.ts`（自己做自动换行 `wrapLine` / `layoutRich`，三种渲染器共用一份排版；高度按内容算出写回 height，命中、框选、SAT 不用改；双击盖一个 DOM 编辑框，跟着视口缩放旋转，整次编辑算一步撤销；WebGL 端文字画在叠加的 Canvas 2D 层上）
 
 
 ## 性能实测（2026-12-12，WebGL 列 2026-12-15）

@@ -1,6 +1,7 @@
 import type { NodeId, SceneDocument, Viewport } from "../core/types.ts";
 import type { RenderAdapter } from "./RenderAdapter.ts";
 import { paintList } from "./paintList.ts";
+import { drawRichText } from "../text/canvasText.ts";
 import { createFrameScheduler } from "./frameScheduler.ts";
 import { buildLines, FLOATS_PER_RECT, FLOATS_PER_VERTEX, parseColor, sameRect, writeRect } from "./webglMath.ts";
 import type { PaintItem } from "./paintList.ts";
@@ -64,12 +65,31 @@ export class WebGLRenderer implements RenderAdapter {
   /** 最近一帧画了多少，界面上显示用 */
   lastFrame = { triangles: 0, drawCalls: 0, uploaded: "" };
 
+  /**
+   * 模块 18：文字不拆三角形（字形太复杂），在 WebGL 画布上面叠一层透明的 Canvas 2D，专门画字。
+   * 文本框一般就几个，每帧重画也不贵；方块还是 WebGL 批量画。
+   */
+  private wrapper: HTMLDivElement | null = null;
+  private textCanvas: HTMLCanvasElement | null = null;
+  private textCtx: CanvasRenderingContext2D | null = null;
+  private hadText = false;
+
   mount(container: HTMLElement): void {
+    const wrapper = document.createElement("div");
+    wrapper.style.cssText = "position:relative; width:100%; height:100%;";
+    container.appendChild(wrapper);
+    this.wrapper = wrapper;
+    const textCanvas = document.createElement("canvas");
+    textCanvas.style.cssText = "position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none;";
+    this.textCanvas = textCanvas;
+    this.textCtx = textCanvas.getContext("2d");
+    container = wrapper;
     const canvas = document.createElement("canvas");
     canvas.style.display = "block";
     canvas.style.width = "100%";
     canvas.style.height = "100%";
     container.appendChild(canvas);
+    container.appendChild(textCanvas);
     const gl = canvas.getContext("webgl", { antialias: true });
     if (!gl) throw new Error("这个浏览器不支持 WebGL");
     this.canvas = canvas;
@@ -111,6 +131,11 @@ export class WebGLRenderer implements RenderAdapter {
     canvas.width = Math.round(rect.width * dpr);
     canvas.height = Math.round(rect.height * dpr);
     this.gl!.viewport(0, 0, canvas.width, canvas.height);
+    if (this.textCanvas) {
+      this.textCanvas.width = canvas.width;
+      this.textCanvas.height = canvas.height;
+      this.hadText = true; // 尺寸变了画布被清空，下一帧要重画字
+    }
     this.scheduler.schedule();
   }
 
@@ -192,6 +217,27 @@ export class WebGLRenderer implements RenderAdapter {
       drawCalls++;
     }
     this.lastFrame = { triangles: rects.length * 2, drawCalls, uploaded };
+    this.drawTextLayer(items, vp);
+  }
+
+  /** 文字层：跟 Canvas 渲染器一样套上视口，再逐个文本框画字 */
+  private drawTextLayer(items: PaintItem[], vp: Viewport): void {
+    const ctx = this.textCtx;
+    if (!ctx) return;
+    const texts = items.filter((item) => item.kind === "text");
+    if (texts.length === 0 && !this.hadText) return; // 一直没字：这一层什么都不用做
+    this.hadText = texts.length > 0;
+    const dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.textCanvas!.width, this.textCanvas!.height);
+    ctx.setTransform(dpr * vp.zoom, 0, 0, dpr * vp.zoom, dpr * vp.x, dpr * vp.y);
+    for (const item of texts) {
+      ctx.save();
+      ctx.translate(item.x + item.width / 2, item.y + item.height / 2);
+      ctx.rotate((item.rotation * Math.PI) / 180);
+      drawRichText(ctx, item.rich!, item.width, -item.width / 2, -item.height / 2);
+      ctx.restore();
+    }
   }
 
   destroy(): void {
@@ -202,6 +248,10 @@ export class WebGLRenderer implements RenderAdapter {
       if (this.lineBuffer) gl.deleteBuffer(this.lineBuffer);
       if (this.program) gl.deleteProgram(this.program);
     }
+    this.wrapper?.remove();
+    this.wrapper = null;
+    this.textCanvas = null;
+    this.textCtx = null;
     this.canvas?.remove();
     this.canvas = null;
     this.gl = null;

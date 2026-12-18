@@ -1,12 +1,13 @@
 import type { NodeId, SceneDocument } from '../core/types.ts'
 import { getNode, isGroup } from '../core/scene.ts'
+import type { RichText } from '../text/richText.ts'
 import { boundsOfPoints, cornersOf } from '../core/transform.ts'
 
 /** 一条"要画什么"：坐标已经换成画布上的真实位置。 */
 export interface PaintItem {
   id: NodeId
   parentId: NodeId | null
-  kind: 'rect' | 'group'
+  kind: 'rect' | 'group' | 'text'
   x: number
   y: number
   width: number
@@ -14,6 +15,8 @@ export interface PaintItem {
   /** 绕自己中心转的角度（度）；组的框永远是正的，为 0 */
   rotation: number
   fill: string | null
+  /** 文本框的内容（只有 kind 是 text 才有） */
+  rich?: RichText
 }
 
 /**
@@ -43,6 +46,7 @@ export function paintList(doc: SceneDocument): PaintItem[] {
       height: node.height,
       rotation: isGroup(node) ? 0 : node.rotation,
       fill: node.type === 'rect' ? node.fill : null,
+      ...(node.type === 'text' ? { rich: node.rich } : {}),
     }
     items.push(item)
     if (isGroup(node) && node.children.length > 0) {

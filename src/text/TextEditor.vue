@@ -4,7 +4,9 @@
  * 模块 15：回车换行、多段文字（换行在数据里就是一个 \n 字符）；
  * 模块 16：撤销重做（连续打字合并成一步）、复制粘贴带样式（外面复制来的只取纯文本）；
  * 模块 17：下划线 / 删除线 / 字号 / 颜色（字符级，进 runs）、对齐（段落级，进 paras）；
- *   工具栏回显：光标处看左边那个字（styleAt），选中一段看"全都有才亮"（everyHas）。
+ *   工具栏回显：光标处看左边那个字（styleAt），选中一段看"全都有才亮"（everyHas）；
+ * 模块 18：embedded 模式——双击画布上的文本框时，同一个编辑器盖在文本框上面编辑，
+ *   每次改动 emit('change') 交回去，按 Esc / 点到别处 emit('exit')。
  * 所有修改都走 edit()：先记一步撤销，再换数据、重画。
  * 规则只有一条：DOM 只听数据的。
  *   - 普通输入（打字、删除、粘贴）：beforeinput 里拦下浏览器（preventDefault），
@@ -13,14 +15,23 @@
  *     组字结束拿到最终文字，再一次性写进数据、重画。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { FONT_FAMILY } from './canvasText.ts'
 import { createSample, deleteRange, insertText, lineColOf, parasOf, runTexts, setAlign, splitLines, type Align, type RichText, type TextStyle } from './richText.ts'
 import { offsetToSpanPos, readSelection, setCaret } from './selectionMap.ts'
 import { applyStyle, everyHas, styleAt } from './styleRuns.ts'
 import { insertRich, parseRichClipboard, RICH_MIME, sliceRich } from './clipboard.ts'
 import { TextHistory, type EditKind } from './textHistory.ts'
 
+const props = defineProps<{
+  /** 嵌在画布文本框上编辑：只留工具栏和编辑区 */
+  embedded?: boolean
+  /** 开始编辑时的文字（embedded 时由画布传进来） */
+  initial?: RichText
+}>()
+const emit = defineEmits<{ change: [rich: RichText]; exit: [] }>()
+
 const root = ref<HTMLDivElement | null>(null)
-let rich: RichText = createSample()
+let rich: RichText = props.initial ?? createSample()
 const info = ref('点一下文字看看光标在第几个字')
 const runsView = ref('')
 const wrongWay = ref(false) // 错误示范：组字期间也按数据重画
@@ -44,6 +55,7 @@ function edit(next: RichText, kind: EditKind, caretBefore: number, caretAfter: n
   render(caretAfter, caretEnd)
   undoCount.value = history.undoCount
   redoCount.value = history.redoCount
+  emit('change', rich)
 }
 
 function undo() {
@@ -53,6 +65,7 @@ function undo() {
   render(back.caret)
   undoCount.value = history.undoCount
   redoCount.value = history.redoCount
+  emit('change', rich)
 }
 
 function redo() {
@@ -62,10 +75,15 @@ function redo() {
   render(next.caret)
   undoCount.value = history.undoCount
   redoCount.value = history.redoCount
+  emit('change', rich)
 }
 
 /** Ctrl+Z 撤销，Ctrl+Y / Ctrl+Shift+Z 重做；不让浏览器用它自己那套撤销（它不认识我们的数据） */
 function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && props.embedded && !composing) {
+    emit('exit') // 退出编辑，回到画布
+    return
+  }
   if (!(e.ctrlKey || e.metaKey) || composing) return
   const key = e.key.toLowerCase()
   if (key === 'z' && !e.shiftKey) {
@@ -329,15 +347,22 @@ function reset() {
 }
 
 onMounted(() => {
-  render(null)
+  if (props.embedded) {
+    render(rich.text.length) // 一进来光标放在最后
+    root.value!.focus()
+  } else {
+    render(null)
+  }
   document.addEventListener('selectionchange', updateInfo)
 })
 onBeforeUnmount(() => document.removeEventListener('selectionchange', updateInfo))
 </script>
 
 <template>
-  <div class="text-panel" @pointerdown.stop @wheel.stop>
-    <div class="title">模块 12–17 · 富文本：选区、输入法、样式、换行、撤销、复制粘贴、工具栏回显</div>
+  <div :class="embedded ? 'text-embedded' : 'text-panel'" @pointerdown.stop @wheel.stop @dblclick.stop>
+    <div v-if="!embedded" class="title">模块 12–17 · 富文本：选区、输入法、样式、换行、撤销、复制粘贴、工具栏回显</div>
+    <!-- embedded 时工具栏搬到页面顶上那一栏（不然会跟着文本框一起被缩放、旋转） -->
+    <Teleport to="#text-toolbar" :disabled="!embedded">
     <div class="bar">
       <!-- mousedown.prevent：点按钮时不让编辑框丢掉选区 -->
       <button @mousedown.prevent :class="{ on: toolbar.bold }" title="加粗 Ctrl+B" @click="toggleStyle('bold')"><b>B</b></button>
@@ -357,9 +382,11 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', updateInfo
       <button @mousedown.prevent :disabled="!undoCount" @click="undo">撤销 ({{ undoCount }})</button>
       <button @mousedown.prevent :disabled="!redoCount" @click="redo">重做 ({{ redoCount }})</button>
     </div>
+    </Teleport>
     <div
       ref="root"
       class="editor"
+      :style="{ fontFamily: FONT_FAMILY }"
       contenteditable="true"
       spellcheck="false"
       @beforeinput="onBeforeInput"
@@ -372,16 +399,21 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', updateInfo
       @keydown.stop="onKeyDown"
       @keyup.stop
     ></div>
+    <template v-if="!embedded">
     <div class="info">{{ info }}</div>
     <label class="wrong"><input v-model="wrongWay" type="checkbox" /> 错误示范：输入法组字时也按数据重画</label>
     <button @click="reset">恢复示例</button>
     <pre class="runs">{{ runsView }}</pre>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .text-panel { position: fixed; right: 16px; bottom: 16px; width: 380px; padding: 10px; background: #fff; border: 1px solid #ccc; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.12); z-index: 10; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
 .title { font-weight: bold; }
+/* 嵌在文本框上：没有边框和内边距，字号、行高跟画布上的排版一致，白底盖住画布上原来的字 */
+.text-embedded { width: 100%; }
+.text-embedded .editor { border: none; border-radius: 0; padding: 0; min-height: 0; line-height: 1.4; background: #fff; outline: 2px solid #1e90ff; word-break: break-all; line-break: anywhere; } /* 不用浏览器的避头尾规则，跟画布上的贪心换行一致 */
 .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .bar button.on { background: #1e90ff; color: #fff; border-color: #1e90ff; }
 .bar input[type="color"] { width: 32px; height: 24px; padding: 0; border: 1px solid #bbb; }

@@ -20,6 +20,9 @@ import { angleFromCenter, beginResize, resizeTo, type ResizeState } from "./inte
 import { paintList } from "./render/paintList.ts";
 import { worldToScreen } from "./core/viewport.ts";
 import TextEditor from "./text/TextEditor.vue";
+import { fromPieces, type RichText } from "./text/richText.ts";
+import { fittedHeight } from "./text/canvasText.ts";
+import type { TextNode } from "./core/types.ts";
 import { addBenchNodes, frameStats, measureFrames, removeBenchNodes, type FrameStats } from "./bench/benchmark.ts";
 
 // ⑥ 界面层：只负责按钮和放画布的容器；画法全交给渲染层
@@ -46,6 +49,72 @@ addNode(doc, { id: "A", parentId: null, x: 40, y: 40, width: 120, height: 80, ro
 addNode(doc, { id: "G", parentId: null, x: 120, y: 80, width: 200, height: 140, rotation: 0, type: "group", children: [] });
 addNode(doc, { id: "R", parentId: "G", x: 20, y: 20, width: 100, height: 60, rotation: 0, type: "rect", fill: "#61afef" });
 addNode(doc, { id: "B", parentId: null, x: 90, y: 60, width: 100, height: 100, rotation: 0, type: "rect", fill: "#98c379" });
+
+// ---------- 模块 18：文本框 ----------
+// 正在编辑哪个文本框：null = 没在编辑。编辑时在它上面盖一个 TextEditor
+const editingId = ref<NodeId | null>(null);
+
+/** 文字或宽度变了：按自动换行重新排，高度跟着内容走 */
+function fitText(node: TextNode) {
+  node.height = fittedHeight(node.rich, node.width);
+}
+
+function addText() {
+  let n = 1;
+  while (doc.nodes[`文字${n}`]) n++;
+  const id = `文字${n}`;
+  // 放在当前屏幕中间
+  const rect = stage.value!.getBoundingClientRect();
+  const center = screenToWorld(viewport.value, { x: rect.width / 2, y: rect.height / 2 });
+  const rich = fromPieces([["双击编辑文字，", {}], ["支持加粗", { bold: true }], ["、颜色和自动换行", { color: "#c678dd" }]]);
+  const node: TextNode = { id, parentId: null, x: center.x - 100, y: center.y - 20, width: 200, height: 0, rotation: 0, type: "text", rich };
+  fitText(node);
+  history.begin(doc, [id]);
+  addNode(doc, node);
+  history.commit(doc);
+  selection.value = new Set([id]);
+  draw();
+}
+
+/** 双击文本框：开始编辑。整个编辑过程在画布的撤销里只算一步 */
+function startEditing(id: NodeId) {
+  history.begin(doc, [id]);
+  editingId.value = id;
+  selection.value = new Set([id]);
+  draw();
+}
+
+/** 编辑器每改一下：写回数据、重排高度、重画（编辑框下面的画布同步更新） */
+function onTextChange(rich: RichText) {
+  const node = getNode(doc, editingId.value!) as TextNode;
+  node.rich = rich;
+  fitText(node);
+  draw();
+}
+
+function finishEditing() {
+  if (!editingId.value) return;
+  editingId.value = null;
+  history.commit(doc); // 没改过字就不入栈
+  draw();
+}
+
+/** 编辑框盖在文本框上：画布坐标 → 屏幕坐标，跟着视口缩放、跟着元素旋转 */
+function editorStyle(): Record<string, string> {
+  void tick.value;
+  const item = paintList(doc).find((it) => it.id === editingId.value);
+  if (!item) return { display: "none" };
+  const p = worldToScreen(viewport.value, { x: item.x, y: item.y });
+  const w = item.width;
+  const h = item.height;
+  return {
+    left: `${p.x}px`,
+    top: `${p.y}px`,
+    width: `${w}px`,
+    // 先按画布坐标排好，再整体缩放；绕自己中心转（跟画布上的画法一样）
+    transform: `scale(${viewport.value.zoom}) translate(${w / 2}px, ${h / 2}px) rotate(${item.rotation}deg) translate(${-w / 2}px, ${-h / 2}px)`,
+  };
+}
 
 function draw() {
   renderer.render(doc, viewport.value, selection.value);
@@ -177,8 +246,28 @@ let spaceDown = false;
 window.addEventListener("keydown", (e) => { if (e.code === "Space") spaceDown = true; });
 window.addEventListener("keyup", (e) => { if (e.code === "Space") spaceDown = false; });
 
+/**
+ * 双击自己判断：两次按下隔得不到 400ms、位置差不到 5 像素就算双击。
+ * 不能用浏览器的 dblclick：按下时 setPointerCapture 把鼠标"拴"在画布上以后，
+ * 浏览器就不再发 click / dblclick 了（模块 8 的双击进组其实一直没生效，这次一起修好）。
+ */
+let lastDown = { time: 0, x: 0, y: 0 };
+function isDoubleClick(e: PointerEvent, screen: Point): boolean {
+  const now = performance.now();
+  const double = e.button === 0 && now - lastDown.time < 400 && Math.hypot(screen.x - lastDown.x, screen.y - lastDown.y) < 5;
+  // 双击之后清零，免得连点三下被算成两次双击
+  lastDown = double ? { time: 0, x: 0, y: 0 } : { time: now, x: screen.x, y: screen.y };
+  return double;
+}
+
 function onPointerDown(e: PointerEvent) {
+  // 正在编辑文字时点到画布别处：先结束编辑
+  if (editingId.value) finishEditing();
   const screen = screenPointOf(e);
+  if (isDoubleClick(e, screen)) {
+    onDoubleClick(screen);
+    return;
+  }
   const world = screenToWorld(viewport.value, screen);
   // 鼠标抓住，拖出窗口也能收到 move / up
   stage.value!.setPointerCapture(e.pointerId);
@@ -218,6 +307,9 @@ function onPointerMove(e: PointerEvent) {
   const screen = screenPointOf(e);
   if (resizing) {
     resizeTo(doc, resizing, screenToWorld(viewport.value, screen));
+    // 文本框：宽度听手柄的，高度不听，按新宽度重新换行算出来
+    const node = getNode(doc, resizing.id);
+    if (node.type === "text") fitText(node);
     draw();
   } else if (rotating) {
     getNode(doc, rotating.id).rotation = angleFromCenter(rotating.center, screenToWorld(viewport.value, screen));
@@ -322,7 +414,7 @@ function selectedItem() {
   if (selection.value.size !== 1) return null;
   const id = [...selection.value][0]!;
   const item = paintList(doc).find((it) => it.id === id);
-  return item && item.kind === "rect" ? item : null;
+  return item && item.kind !== "group" ? item : null;
 }
 
 /** 两个手柄在屏幕上的位置：右下角 = 缩放；顶边中点再往外 24 像素 = 旋转 */
@@ -350,12 +442,17 @@ function onHandleDown(kind: "resize" | "rotate", e: PointerEvent) {
   stage.value!.setPointerCapture(e.pointerId);
 }
 
-// 双击：进入被点中的那个组，选它里面那一层
-function onDoubleClick(e: MouseEvent) {
-  const world = screenToWorld(viewport.value, screenPointOf(e));
+// 双击：文本框 → 进入编辑；组 → 进入组，选它里面那一层
+function onDoubleClick(screen: Point) {
+  const world = screenToWorld(viewport.value, screen);
   const hit = hitTest(doc, world);
   if (!hit) return;
   const target = selectTarget(doc, hit, scope.value);
+  // 双击的就是文本框本身（不在没进去的组里）：进入编辑
+  if (getNode(doc, target).type === "text") {
+    startEditing(target);
+    return;
+  }
   if (isGroup(getNode(doc, target))) {
     scope.value = target;
     selection.value = new Set([selectTarget(doc, hit, target)]);
@@ -415,6 +512,7 @@ onBeforeUnmount(() => renderer.destroy());
     <button :disabled="redoCount === 0" @click="redo">重做 ({{ redoCount }})</button>
     <button @click="groupSelected">成组 (Ctrl+G)</button>
     <button @click="ungroupSelected">解组 (Ctrl+Shift+G)</button>
+    <button @click="addText">加文字</button>
     <span v-if="selectedItem()" class="tip">角度 {{ selectedItem()!.rotation }}°</span>
     <span v-if="scope" class="tip">已进入 {{ scope }}（点空白退出）</span>
     <button @click="switchRenderer">渲染：{{ rendererName }}（点击切换）</button>
@@ -426,6 +524,8 @@ onBeforeUnmount(() => renderer.destroy());
     <span>选中 {{ [...selection].join(", ") || "无" }}</span>
     <span class="tip">Shift 加选 · 空白处拖框（左→右整个框住，右→左碰到就算）· 空格或中键拖画布</span>
   </div>
+  <!-- 编辑文本框时，文字工具栏出现在这里（TextEditor 用 Teleport 送过来） -->
+  <div id="text-toolbar" class="toolbar"><span v-if="!editingId" class="tip">文字工具：点"加文字"，双击文本框编辑，Esc 或点别处结束</span></div>
   <div class="toolbar">
     <span>压测</span>
     <select v-model.number="benchCount" :disabled="benchRunning">
@@ -456,13 +556,15 @@ onBeforeUnmount(() => renderer.destroy());
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
     @pointercancel="onPointerUp"
-    @dblclick="onDoubleClick"
   >
     <div v-if="box" class="box" :style="boxStyle()"></div>
     <template v-if="handlePositions()">
       <div class="handle resize" :style="handleStyle(handlePositions()!.resize)" @pointerdown="onHandleDown('resize', $event)"></div>
       <div class="handle rotate" :style="handleStyle(handlePositions()!.rotate)" @pointerdown="onHandleDown('rotate', $event)"></div>
     </template>
+    <div v-if="editingId" class="text-overlay" :style="editorStyle()">
+      <TextEditor :key="editingId" embedded :initial="(getNode(doc, editingId) as TextNode).rich" @change="onTextChange" @exit="finishEditing" />
+    </div>
   </div>
   <TextEditor />
 </template>
@@ -470,12 +572,14 @@ onBeforeUnmount(() => renderer.destroy());
 <style>
 body { margin: 0; font-family: sans-serif; }
 .toolbar { padding: 8px; display: flex; gap: 12px; align-items: center; border-bottom: 1px solid #ddd; }
-.stage { position: relative; height: calc(100vh - 100px); background: #fafafa; touch-action: none; user-select: none; }
+.stage { position: relative; height: calc(100vh - 150px); background: #fafafa; touch-action: none; user-select: none; }
 .tip { color: #888; font-size: 12px; }
 .handle { position: absolute; width: 10px; height: 10px; background: #fff; border: 2px solid #1e90ff; z-index: 2; box-sizing: border-box; }
 .handle.resize { cursor: nwse-resize; }
 .handle.rotate { border-radius: 50%; cursor: grab; }
 .bench-panel { position: fixed; left: 16px; bottom: 16px; padding: 8px; background: #fff; border: 1px solid #ccc; border-radius: 6px; box-shadow: 0 2px 8px rgba(0,0,0,.12); z-index: 10; font-size: 12px; }
 .bench-panel td, .bench-panel th { padding: 2px 8px; text-align: left; }
+.text-overlay { position: absolute; transform-origin: 0 0; z-index: 3; user-select: text; }
+#text-toolbar { min-height: 30px; }
 .box { position: absolute; border: 1px solid #1e90ff; background: rgba(30, 144, 255, 0.08); pointer-events: none; z-index: 1; }
 </style>

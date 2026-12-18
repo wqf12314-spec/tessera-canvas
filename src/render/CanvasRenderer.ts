@@ -2,6 +2,7 @@ import type { NodeId, SceneDocument, Viewport } from "../core/types.ts";
 import { rectIntersects, type Rect } from "../core/geometry.ts";
 import type { RenderAdapter } from "./RenderAdapter.ts";
 import { paintList, type PaintItem } from "./paintList.ts";
+import { drawRichText } from "../text/canvasText.ts";
 import { boundsOf, dirtyRect } from "./dirtyRect.ts";
 import { createFrameScheduler } from "./frameScheduler.ts";
 
@@ -130,6 +131,9 @@ export class CanvasRenderer implements RenderAdapter {
       ctx.lineWidth = 1 / zoom;
       ctx.strokeRect(left, top, item.width, item.height);
       ctx.setLineDash([]);
+    } else if (item.kind === "text") {
+      // 模块 18：Canvas 不会自己换行，按 layoutRich 排好的每一行、每一截一段段画
+      drawRichText(ctx, item.rich!, item.width, left, top);
     } else {
       ctx.fillStyle = item.fill ?? "transparent";
       ctx.fillRect(left, top, item.width, item.height);

@@ -1,4 +1,5 @@
 // 数据层的形状：五层里其他四层都按这里的类型读写数据。
+import type { RichText } from '../text/richText.ts'
 
 export type NodeId = string
 
@@ -23,8 +24,17 @@ export interface GroupNode extends BaseNode {
   children: NodeId[] // 顺序 = 叠放顺序，后面的盖在前面的上面
 }
 
-// 文字节点在模块 12 加进来
-export type CanvasNode = RectNode | GroupNode
+/**
+ * 模块 18：文本框。宽度是用户定的（拉手柄改），高度跟着内容走：
+ * 每次文字或宽度变了，按自动换行排一遍，把算出来的高度写回 height。
+ * 这样命中、框选、SAT、旋转缩放这些只认 x/y/宽/高 的代码一行不用改。
+ */
+export interface TextNode extends BaseNode {
+  type: 'text'
+  rich: RichText
+}
+
+export type CanvasNode = RectNode | GroupNode | TextNode
 
 /** 一份作品：所有节点平铺在 nodes 表里，rootIds 记录根上有哪些节点。 */
 export interface SceneDocument {
